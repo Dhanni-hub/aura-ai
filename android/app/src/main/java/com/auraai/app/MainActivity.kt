@@ -10,11 +10,15 @@ import com.auraai.app.assistant.AssistantUiState
 import com.auraai.app.tools.ToolResult
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.ui.AuraScreen
+import com.auraai.app.commands.AuraCommand
+import com.auraai.app.commands.CommandRouter
 
 class MainActivity : AppCompatActivity() {
+    private val commandRouter = CommandRouter()
 
     private lateinit var auraScreen: AuraScreen
     private lateinit var flashlightTool: FlashlightTool
+    private lateinit var commandRouter: CommandRouter
 
     private var pendingTorchState: Boolean? = null
 
@@ -46,6 +50,9 @@ class MainActivity : AppCompatActivity() {
             },
             onTurnOffFlashlight = {
                 requestFlashlightChange(enabled = false)
+            },
+            onRunTypedCommand = { input ->
+                handleTypedCommand(input)
             }
         )
 
@@ -92,6 +99,36 @@ class MainActivity : AppCompatActivity() {
         } else {
             pendingTorchState = enabled
             cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun handleTypedCommand(input: String) {
+        when (val command = commandRouter.route(input)) {
+            AuraCommand.TurnFlashlightOn -> {
+                auraScreen.clearCommandInput()
+                requestFlashlightChange(enabled = true)
+            }
+
+            AuraCommand.TurnFlashlightOff -> {
+                auraScreen.clearCommandInput()
+                requestFlashlightChange(enabled = false)
+            }
+
+            AuraCommand.Empty -> {
+                renderState(
+                    AssistantUiState.Error(
+                        "Type a command first."
+                    )
+                )
+            }
+
+            is AuraCommand.Unsupported -> {
+                renderState(
+                    AssistantUiState.Error(
+                        "I do not support that command yet. Try “turn on flashlight” or “turn off flashlight.”"
+                    )
+                )
+            }
         }
     }
 
