@@ -1,4 +1,4 @@
-﻿package com.auraai.app.tools.apps
+package com.auraai.app.tools.apps
 
 import android.content.Context
 import android.content.Intent
@@ -9,23 +9,13 @@ class AppLaunchTool(
 ) {
     private val appContext = context.applicationContext
 
-    fun openYouTube(): ToolResult {
-        return openApplication(
-            packageName = "com.google.android.youtube",
-            appName = "YouTube"
-        )
-    }
-
-    private fun openApplication(
-        packageName: String,
-        appName: String
-    ): ToolResult {
+    fun open(app: SupportedApp): ToolResult {
         val launchIntent = appContext.packageManager
-            .getLaunchIntentForPackage(packageName)
+            .getLaunchIntentForPackage(app.packageName)
 
         if (launchIntent == null) {
             return ToolResult.Failure(
-                "$appName is not installed on this phone."
+                "${app.displayName} is not installed on this phone."
             )
         }
 
@@ -34,11 +24,11 @@ class AppLaunchTool(
             appContext.startActivity(launchIntent)
 
             ToolResult.Success(
-                "Opening $appName..."
+                "Opening ${app.displayName}..."
             )
         } catch (exception: Exception) {
             ToolResult.Failure(
-                "I could not open $appName. Please try again."
+                "I could not open ${app.displayName}. Please try again."
             )
         }
     }

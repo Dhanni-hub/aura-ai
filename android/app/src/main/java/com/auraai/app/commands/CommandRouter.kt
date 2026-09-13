@@ -25,19 +25,37 @@ class CommandRouter {
                 AuraCommand.TurnFlashlightOff
             }
 
-            "open youtube",
-            "launch youtube",
-            "start youtube" -> {
-                AuraCommand.OpenYouTube
-            }
-
             "" -> {
                 AuraCommand.Empty
             }
 
             else -> {
-                AuraCommand.Unsupported(input)
+                parseOpenAppCommand(normalized, input)
+                    ?: AuraCommand.Unsupported(input)
             }
+        }
+    }
+
+    private fun parseOpenAppCommand(
+        normalized: String,
+        originalInput: String
+    ): AuraCommand? {
+        val prefixes = listOf(
+            "open ",
+            "launch ",
+            "start "
+        )
+
+        val prefix = prefixes.firstOrNull { value ->
+            normalized.startsWith(value)
+        } ?: return null
+
+        val appAlias = normalized.removePrefix(prefix).trim()
+
+        return if (appAlias.isNotEmpty()) {
+            AuraCommand.OpenApp(appAlias)
+        } else {
+            AuraCommand.Unsupported(originalInput)
         }
     }
 }

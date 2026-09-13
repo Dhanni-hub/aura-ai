@@ -13,6 +13,7 @@ import com.auraai.app.ui.AuraScreen
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
 import com.auraai.app.tools.apps.AppLaunchTool
+import com.auraai.app.tools.apps.SupportedApps
 
 class MainActivity : AppCompatActivity() {
     private val commandRouter = CommandRouter()
@@ -91,14 +92,25 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun runOpenYouTubeCommand() {
+    private fun runOpenAppCommand(appAlias: String) {
+    val supportedApp = SupportedApps.findByAlias(appAlias)
+
+    if (supportedApp == null) {
         renderState(
-            AssistantUiState.Processing(
-                "Opening YouTube..."
+            AssistantUiState.Error(
+                "I can currently open YouTube, Chrome, Google Maps, or Gmail."
             )
         )
+        return
+    }
 
-        when (val result = appLaunchTool.openYouTube()) {
+    renderState(
+        AssistantUiState.Processing(
+            "Opening ${supportedApp.displayName}..."
+        )
+    )
+
+    when (val result = appLaunchTool.open(supportedApp)) {
             is ToolResult.Success -> {
                 renderState(
                     AssistantUiState.Success(result.message)
@@ -139,8 +151,9 @@ class MainActivity : AppCompatActivity() {
                 requestFlashlightChange(enabled = false)
             }
 
-            AuraCommand.OpenYouTube -> {
-                runOpenYouTubeCommand()
+            is AuraCommand.OpenApp -> {
+                auraScreen.clearCommandInput()
+                runOpenAppCommand(command.appAlias)
             }
 
             AuraCommand.Empty -> {

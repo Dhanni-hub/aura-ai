@@ -74,7 +74,7 @@ class AuraScreen(
         }
 
         val helpText = TextView(context).apply {
-            text = "Try: “turn on flashlight” or “turn off flashlight”"
+            text = "Try: “turn on flashlight” or “open YouTube”"
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(16, 20, 16, 12)
