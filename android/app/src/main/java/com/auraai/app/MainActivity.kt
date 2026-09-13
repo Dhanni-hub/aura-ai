@@ -10,18 +10,22 @@ import com.auraai.app.assistant.AssistantUiState
 import com.auraai.app.commands.AlarmTime
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
+import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.tools.ToolResult
 import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
+import com.auraai.app.tools.apps.LaunchableApp
 import com.auraai.app.tools.apps.SupportedApps
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.ui.AuraScreen
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private val commandRouter = CommandRouter()
+    private val voiceCommandNormalizer = VoiceCommandNormalizer()
 
     private lateinit var auraScreen: AuraScreen
     private lateinit var flashlightTool: FlashlightTool
@@ -91,6 +95,9 @@ class MainActivity : AppCompatActivity() {
             },
             onStartVoiceInput = {
                 requestVoiceInput()
+            },
+            onAppSelected = { app ->
+                openSelectedLaunchableApp(app)
             }
         )
 
@@ -158,8 +165,15 @@ class MainActivity : AppCompatActivity() {
             },
             onTranscriptReceived = { transcript ->
                 runOnUiThread {
-                    auraScreen.showRecognizedCommand(transcript)
-                    handleTypedCommand(transcript)
+                    val normalizedCommand = voiceCommandNormalizer.normalize(
+                        transcript
+                    )
+
+                    auraScreen.showRecognizedCommand(
+                        normalizedCommand
+                    )
+
+                    handleTypedCommand(normalizedCommand)
                 }
             },
             onError = { message ->
@@ -225,6 +239,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleTypedCommand(input: String) {
+        auraScreen.hideAppChoices()
+
         when (val command = commandRouter.route(input)) {
             AuraCommand.TurnFlashlightOn -> {
                 auraScreen.clearCommandInput()
@@ -255,24 +271,46 @@ class MainActivity : AppCompatActivity() {
             }
 
             is AuraCommand.Unsupported -> {
-                renderState(
-                    AssistantUiState.Error(
-                        "I do not support that command yet. Try flashlight commands, “open YouTube,” or “set alarm for 7 AM.”"
-                    )
-                )
+                handleUnsupportedCommand(input)
             }
         }
+    }
+
+    private fun handleUnsupportedCommand(input: String) {
+        val normalizedInput = input
+            .lowercase(Locale.US)
+            .trim()
+
+        if (normalizedInput.startsWith("open ")) {
+            val appQuery = normalizedInput
+                .removePrefix("open ")
+                .trim()
+
+            if (appQuery.isBlank()) {
+                renderState(
+                    AssistantUiState.Error(
+                        "Tell me which app you want to open."
+                    )
+                )
+                return
+            }
+
+            findAndOpenLaunchableApp(appQuery)
+            return
+        }
+
+        renderState(
+            AssistantUiState.Error(
+                "I do not support that command yet. Try “open WhatsApp”, flashlight commands, or “set alarm for 7 AM.”"
+            )
+        )
     }
 
     private fun runOpenAppCommand(appAlias: String) {
         val supportedApp = SupportedApps.findByAlias(appAlias)
 
         if (supportedApp == null) {
-            renderState(
-                AssistantUiState.Error(
-                    "I can currently open YouTube, Chrome, Google Maps, or Gmail."
-                )
-            )
+            findAndOpenLaunchableApp(appAlias)
             return
         }
 
@@ -295,6 +333,71 @@ class MainActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    private fun findAndOpenLaunchableApp(appQuery: String) {
+        val matches = appLaunchTool.findLaunchableApps(appQuery)
+
+        if (matches.isEmpty()) {
+            renderState(
+                AssistantUiState.Error(
+                    "I could not find a launchable app named $appQuery."
+                )
+            )
+            return
+        }
+
+        val exactMatch = matches.firstOrNull { app ->
+            normalizeAppName(app.label) == normalizeAppName(appQuery)
+        }
+
+        if (exactMatch != null) {
+            openSelectedLaunchableApp(exactMatch)
+            return
+        }
+
+        if (matches.size == 1) {
+            openSelectedLaunchableApp(matches.first())
+            return
+        }
+
+        auraScreen.showAppChoices(matches)
+
+        renderState(
+            AssistantUiState.Processing(
+                "I found ${matches.size} apps matching $appQuery. Choose one to open."
+            )
+        )
+    }
+
+    private fun openSelectedLaunchableApp(app: LaunchableApp) {
+        renderState(
+            AssistantUiState.Processing(
+                "Opening ${app.label}..."
+            )
+        )
+
+        when (val result = appLaunchTool.openLaunchableApp(app)) {
+            is ToolResult.Success -> {
+                renderState(
+                    AssistantUiState.Success(result.message)
+                )
+            }
+
+            is ToolResult.Failure -> {
+                renderState(
+                    AssistantUiState.Error(result.message)
+                )
+            }
+        }
+    }
+
+    private fun normalizeAppName(name: String): String {
+        return name
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     private fun requestAlarmConfirmation(time: AlarmTime) {

@@ -9,6 +9,7 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.auraai.app.tools.apps.LaunchableApp
 
 class AuraScreen(
     context: Context,
@@ -18,7 +19,8 @@ class AuraScreen(
     onConfirmAlarm: () -> Unit,
     onCancelAlarm: () -> Unit,
     onToggleVoice: () -> Unit,
-    onStartVoiceInput: () -> Unit
+    onStartVoiceInput: () -> Unit,
+    private val onAppSelected: (LaunchableApp) -> Unit
 ) {
     private val commandInput = EditText(context).apply {
         hint = "Type or speak a command..."
@@ -71,6 +73,19 @@ class AuraScreen(
         }
     }
 
+    private val appChoiceTitle = TextView(context).apply {
+        text = "Choose an app to open"
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val appChoiceContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        visibility = View.GONE
+    }
+
     val rootView = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
@@ -114,7 +129,7 @@ class AuraScreen(
         }
 
         val helpText = TextView(context).apply {
-            text = "Try typing or saying: “turn on flashlight”, “open YouTube”, or “set alarm for 7 AM”"
+            text = "Try typing or saying: “open WhatsApp”, “turn on flashlight”, or “set alarm for 7 AM”"
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(16, 20, 16, 12)
@@ -206,6 +221,22 @@ class AuraScreen(
         )
 
         addView(
+            appChoiceTitle,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            appChoiceContainer,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
             confirmationText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -272,6 +303,39 @@ class AuraScreen(
         } else {
             "Tap to Talk"
         }
+    }
+
+    fun showAppChoices(apps: List<LaunchableApp>) {
+        appChoiceContainer.removeAllViews()
+
+        apps.forEach { app ->
+            val button = Button(rootView.context).apply {
+                text = app.label
+                setOnClickListener {
+                    hideAppChoices()
+                    onAppSelected(app)
+                }
+            }
+
+            appChoiceContainer.addView(
+                button,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = 8
+                }
+            )
+        }
+
+        appChoiceTitle.visibility = View.VISIBLE
+        appChoiceContainer.visibility = View.VISIBLE
+    }
+
+    fun hideAppChoices() {
+        appChoiceTitle.visibility = View.GONE
+        appChoiceContainer.visibility = View.GONE
+        appChoiceContainer.removeAllViews()
     }
 
     fun showAlarmConfirmation(message: String) {
