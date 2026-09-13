@@ -14,11 +14,13 @@ class AuraScreen(
     onTurnOnFlashlight: () -> Unit,
     onTurnOffFlashlight: () -> Unit,
     onRunTypedCommand: (String) -> Unit
-) {
+) 
+
+{
     private val commandInput = EditText(context).apply {
         hint = "Type a command..."
         textSize = 16f
-        singleLine = true
+        setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_DONE
     }
 

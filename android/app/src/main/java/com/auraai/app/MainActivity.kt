@@ -18,7 +18,6 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var auraScreen: AuraScreen
     private lateinit var flashlightTool: FlashlightTool
-    private lateinit var commandRouter: CommandRouter
 
     private var pendingTorchState: Boolean? = null
 
