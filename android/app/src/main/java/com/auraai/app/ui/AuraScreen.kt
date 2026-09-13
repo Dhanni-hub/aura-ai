@@ -368,11 +368,12 @@ class AuraScreen(
 
     val rootView = ScrollView(context).apply {
         isFillViewport = true
+
         addView(
             contentView,
-            ScrollView.LayoutParams(
-                ScrollView.LayoutParams.MATCH_PARENT,
-                ScrollView.LayoutParams.WRAP_CONTENT
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         )
     }
@@ -425,6 +426,7 @@ class AuraScreen(
 
         appChoiceTitle.visibility = View.VISIBLE
         appChoiceContainer.visibility = View.VISIBLE
+
         rootView.post {
             rootView.smoothScrollTo(0, appChoiceTitle.top)
         }
@@ -462,6 +464,7 @@ class AuraScreen(
 
         contactChoiceTitle.visibility = View.VISIBLE
         contactChoiceContainer.visibility = View.VISIBLE
+
         rootView.post {
             rootView.smoothScrollTo(0, contactChoiceTitle.top)
         }
@@ -478,6 +481,7 @@ class AuraScreen(
         alarmConfirmationText.visibility = View.VISIBLE
         confirmAlarmButton.visibility = View.VISIBLE
         cancelAlarmButton.visibility = View.VISIBLE
+
         rootView.post {
             rootView.smoothScrollTo(0, alarmConfirmationText.top)
         }
@@ -494,6 +498,7 @@ class AuraScreen(
         callConfirmationText.visibility = View.VISIBLE
         confirmCallButton.visibility = View.VISIBLE
         cancelCallButton.visibility = View.VISIBLE
+
         rootView.post {
             rootView.smoothScrollTo(0, callConfirmationText.top)
         }
