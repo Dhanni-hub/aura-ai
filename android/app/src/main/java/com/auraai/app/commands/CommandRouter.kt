@@ -31,6 +31,32 @@ class CommandRouter {
                 AuraCommand.TurnFlashlightOff
             }
 
+            command in setOf(
+                "close aura",
+                "close yourself",
+                "exit aura",
+                "exit",
+                "quit aura"
+            ) -> {
+                AuraCommand.CloseAura
+            }
+
+            command.startsWith("close ") ||
+                command.startsWith("manage ") -> {
+                val appAlias = command
+                    .replaceFirst(
+                        Regex("^(close|manage)\\s+"),
+                        ""
+                    )
+                    .trim()
+
+                if (appAlias.isBlank()) {
+                    AuraCommand.Unsupported
+                } else {
+                    AuraCommand.ManageApp(appAlias)
+                }
+            }
+
             command.startsWith("open ") -> {
                 val appAlias = command
                     .removePrefix("open ")
@@ -90,9 +116,58 @@ class CommandRouter {
                 }
             }
 
+            command.startsWith("text ") ||
+                command.startsWith("message ") ||
+                command.startsWith("sms ") -> {
+                parseMessageCommand(command)
+            }
+
             else -> {
                 AuraCommand.Unsupported
             }
+        }
+    }
+
+    private fun parseMessageCommand(
+        command: String
+    ): AuraCommand {
+        val content = command
+            .replaceFirst(
+                Regex("^(text|message|sms)\\s+"),
+                ""
+            )
+            .trim()
+
+        val splitIndex = content.indexOf(" ")
+
+        if (splitIndex <= 0 || splitIndex >= content.length - 1) {
+            return AuraCommand.Unsupported
+        }
+
+        val recipient = content
+            .substring(0, splitIndex)
+            .trim()
+
+        val message = content
+            .substring(splitIndex + 1)
+            .trim()
+
+        if (recipient.isBlank() || message.isBlank()) {
+            return AuraCommand.Unsupported
+        }
+
+        val phoneNumber = normalizePhoneNumber(recipient)
+
+        return if (phoneNumber != null) {
+            AuraCommand.SendMessageToNumber(
+                phoneNumber = phoneNumber,
+                message = message
+            )
+        } else {
+            AuraCommand.SendMessageToContact(
+                contactName = recipient,
+                message = message
+            )
         }
     }
 
