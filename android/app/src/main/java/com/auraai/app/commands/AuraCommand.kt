@@ -8,6 +8,10 @@ sealed interface AuraCommand {
         val appAlias: String
     ) : AuraCommand
 
+    data class SetAlarm(
+        val time: AlarmTime
+    ) : AuraCommand
+
     data object Empty : AuraCommand
 
     data class Unsupported(

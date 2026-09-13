@@ -7,22 +7,27 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.auraai.app.assistant.AssistantUiState
-import com.auraai.app.tools.ToolResult
-import com.auraai.app.tools.flashlight.FlashlightTool
-import com.auraai.app.ui.AuraScreen
+import com.auraai.app.commands.AlarmTime
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
+import com.auraai.app.tools.ToolResult
+import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
 import com.auraai.app.tools.apps.SupportedApps
+import com.auraai.app.tools.flashlight.FlashlightTool
+import com.auraai.app.ui.AuraScreen
 
 class MainActivity : AppCompatActivity() {
+
     private val commandRouter = CommandRouter()
 
     private lateinit var auraScreen: AuraScreen
     private lateinit var flashlightTool: FlashlightTool
     private lateinit var appLaunchTool: AppLaunchTool
+    private lateinit var alarmTool: AlarmTool
 
     private var pendingTorchState: Boolean? = null
+    private var pendingAlarmTime: AlarmTime? = null
 
     private val cameraPermissionLauncher =
         registerForActivityResult(
@@ -55,6 +60,12 @@ class MainActivity : AppCompatActivity() {
             },
             onRunTypedCommand = { input ->
                 handleTypedCommand(input)
+            },
+            onConfirmAlarm = {
+                confirmPendingAlarm()
+            },
+            onCancelAlarm = {
+                cancelPendingAlarm()
             }
         )
 
@@ -81,62 +92,15 @@ class MainActivity : AppCompatActivity() {
         )
 
         appLaunchTool = AppLaunchTool(this)
+        alarmTool = AlarmTool(this)
 
         setContentView(auraScreen.rootView)
-
         renderState(AssistantUiState.Idle)
     }
 
     override fun onDestroy() {
         flashlightTool.release()
         super.onDestroy()
-    }
-
-    private fun runOpenAppCommand(appAlias: String) {
-    val supportedApp = SupportedApps.findByAlias(appAlias)
-
-    if (supportedApp == null) {
-        renderState(
-            AssistantUiState.Error(
-                "I can currently open YouTube, Chrome, Google Maps, or Gmail."
-            )
-        )
-        return
-    }
-
-    renderState(
-        AssistantUiState.Processing(
-            "Opening ${supportedApp.displayName}..."
-        )
-    )
-
-    when (val result = appLaunchTool.open(supportedApp)) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
-        }
-    }
-
-    private fun requestFlashlightChange(enabled: Boolean) {
-        val permissionGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (permissionGranted) {
-            runFlashlightCommand(enabled)
-        } else {
-            pendingTorchState = enabled
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-        }
     }
 
     private fun handleTypedCommand(input: String) {
@@ -156,6 +120,11 @@ class MainActivity : AppCompatActivity() {
                 runOpenAppCommand(command.appAlias)
             }
 
+            is AuraCommand.SetAlarm -> {
+                auraScreen.clearCommandInput()
+                requestAlarmConfirmation(command.time)
+            }
+
             AuraCommand.Empty -> {
                 renderState(
                     AssistantUiState.Error(
@@ -167,10 +136,128 @@ class MainActivity : AppCompatActivity() {
             is AuraCommand.Unsupported -> {
                 renderState(
                     AssistantUiState.Error(
-                        "I do not support that command yet. Try “turn on flashlight” or “turn off flashlight.”"
+                        "I do not support that command yet. Try flashlight commands, “open YouTube,” or “set alarm for 7 AM.”"
                     )
                 )
             }
+        }
+    }
+
+    private fun runOpenAppCommand(appAlias: String) {
+        val supportedApp = SupportedApps.findByAlias(appAlias)
+
+        if (supportedApp == null) {
+            renderState(
+                AssistantUiState.Error(
+                    "I can currently open YouTube, Chrome, Google Maps, or Gmail."
+                )
+            )
+            return
+        }
+
+        renderState(
+            AssistantUiState.Processing(
+                "Opening ${supportedApp.displayName}..."
+            )
+        )
+
+        when (val result = appLaunchTool.open(supportedApp)) {
+            is ToolResult.Success -> {
+                renderState(
+                    AssistantUiState.Success(result.message)
+                )
+            }
+
+            is ToolResult.Failure -> {
+                renderState(
+                    AssistantUiState.Error(result.message)
+                )
+            }
+        }
+    }
+
+    private fun requestAlarmConfirmation(time: AlarmTime) {
+        pendingAlarmTime = time
+
+        auraScreen.showAlarmConfirmation(
+            "Set an alarm for ${formatAlarmTime(time)}?"
+        )
+
+        renderState(
+            AssistantUiState.Processing(
+                "Waiting for alarm confirmation."
+            )
+        )
+    }
+
+    private fun confirmPendingAlarm() {
+        val time = pendingAlarmTime
+
+        if (time == null) {
+            renderState(
+                AssistantUiState.Error(
+                    "There is no pending alarm to confirm."
+                )
+            )
+            return
+        }
+
+        auraScreen.hideAlarmConfirmation()
+        pendingAlarmTime = null
+
+        when (
+            val result = alarmTool.setAlarm(
+                hour = time.hour,
+                minute = time.minute
+            )
+        ) {
+            is ToolResult.Success -> {
+                renderState(
+                    AssistantUiState.Success(result.message)
+                )
+            }
+
+            is ToolResult.Failure -> {
+                renderState(
+                    AssistantUiState.Error(result.message)
+                )
+            }
+        }
+    }
+
+    private fun cancelPendingAlarm() {
+        pendingAlarmTime = null
+        auraScreen.hideAlarmConfirmation()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun formatAlarmTime(time: AlarmTime): String {
+        val suffix = if (time.hour < 12) "AM" else "PM"
+
+        val hourIn12 = when (time.hour % 12) {
+            0 -> 12
+            else -> time.hour % 12
+        }
+
+        return String.format(
+            "%d:%02d %s",
+            hourIn12,
+            time.minute,
+            suffix
+        )
+    }
+
+    private fun requestFlashlightChange(enabled: Boolean) {
+        val permissionGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (permissionGranted) {
+            runFlashlightCommand(enabled)
+        } else {
+            pendingTorchState = enabled
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 

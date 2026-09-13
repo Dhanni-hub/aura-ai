@@ -13,7 +13,9 @@ class AuraScreen(
     context: Context,
     onTurnOnFlashlight: () -> Unit,
     onTurnOffFlashlight: () -> Unit,
-    onRunTypedCommand: (String) -> Unit
+    onRunTypedCommand: (String) -> Unit,
+    onConfirmAlarm: () -> Unit,
+    onCancelAlarm: () -> Unit
 ) 
 
 {
@@ -22,6 +24,29 @@ class AuraScreen(
         textSize = 16f
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_DONE
+    }
+
+    private val confirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = android.view.View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val confirmAlarmButton = Button(context).apply {
+        text = "Confirm Alarm"
+        visibility = android.view.View.GONE
+        setOnClickListener {
+            onConfirmAlarm()
+        }
+    }
+
+    private val cancelAlarmButton = Button(context).apply {
+        text = "Cancel"
+        visibility = android.view.View.GONE
+        setOnClickListener {
+            onCancelAlarm()
+        }
     }
 
     val statusText = TextView(context).apply {
@@ -88,6 +113,32 @@ class AuraScreen(
                 false
             }
         }
+
+        addView(
+            confirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmAlarmButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelAlarmButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
 
         addView(
             titleText,
@@ -172,5 +223,18 @@ class AuraScreen(
 
     fun clearCommandInput() {
         commandInput.text.clear()
+    }
+
+    fun showAlarmConfirmation(message: String) {
+        confirmationText.text = message
+        confirmationText.visibility = android.view.View.VISIBLE
+        confirmAlarmButton.visibility = android.view.View.VISIBLE
+        cancelAlarmButton.visibility = android.view.View.VISIBLE
+    }
+
+    fun hideAlarmConfirmation() {
+        confirmationText.visibility = android.view.View.GONE
+        confirmAlarmButton.visibility = android.view.View.GONE
+        cancelAlarmButton.visibility = android.view.View.GONE
     }
 }
