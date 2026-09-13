@@ -12,12 +12,14 @@ import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.ui.AuraScreen
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
+import com.auraai.app.tools.apps.AppLaunchTool
 
 class MainActivity : AppCompatActivity() {
     private val commandRouter = CommandRouter()
 
     private lateinit var auraScreen: AuraScreen
     private lateinit var flashlightTool: FlashlightTool
+    private lateinit var appLaunchTool: AppLaunchTool
 
     private var pendingTorchState: Boolean? = null
 
@@ -77,6 +79,8 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        appLaunchTool = AppLaunchTool(this)
+
         setContentView(auraScreen.rootView)
 
         renderState(AssistantUiState.Idle)
@@ -85,6 +89,28 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         flashlightTool.release()
         super.onDestroy()
+    }
+
+    private fun runOpenYouTubeCommand() {
+        renderState(
+            AssistantUiState.Processing(
+                "Opening YouTube..."
+            )
+        )
+
+        when (val result = appLaunchTool.openYouTube()) {
+            is ToolResult.Success -> {
+                renderState(
+                    AssistantUiState.Success(result.message)
+                )
+            }
+
+            is ToolResult.Failure -> {
+                renderState(
+                    AssistantUiState.Error(result.message)
+                )
+            }
+        }
     }
 
     private fun requestFlashlightChange(enabled: Boolean) {
@@ -111,6 +137,10 @@ class MainActivity : AppCompatActivity() {
             AuraCommand.TurnFlashlightOff -> {
                 auraScreen.clearCommandInput()
                 requestFlashlightChange(enabled = false)
+            }
+
+            AuraCommand.OpenYouTube -> {
+                runOpenYouTubeCommand()
             }
 
             AuraCommand.Empty -> {

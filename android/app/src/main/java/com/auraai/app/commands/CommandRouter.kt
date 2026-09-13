@@ -25,6 +25,12 @@ class CommandRouter {
                 AuraCommand.TurnFlashlightOff
             }
 
+            "open youtube",
+            "launch youtube",
+            "start youtube" -> {
+                AuraCommand.OpenYouTube
+            }
+
             "" -> {
                 AuraCommand.Empty
             }
