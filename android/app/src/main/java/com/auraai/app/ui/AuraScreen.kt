@@ -3,6 +3,7 @@ package com.auraai.app.ui
 import android.content.Context
 import android.graphics.Color
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
@@ -15,10 +16,9 @@ class AuraScreen(
     onTurnOffFlashlight: () -> Unit,
     onRunTypedCommand: (String) -> Unit,
     onConfirmAlarm: () -> Unit,
-    onCancelAlarm: () -> Unit
-) 
-
-{
+    onCancelAlarm: () -> Unit,
+    onToggleVoice: () -> Unit
+) {
     private val commandInput = EditText(context).apply {
         hint = "Type a command..."
         textSize = 16f
@@ -26,16 +26,23 @@ class AuraScreen(
         imeOptions = EditorInfo.IME_ACTION_DONE
     }
 
+    val statusText = TextView(context).apply {
+        text = "Ready to help."
+        textSize = 18f
+        gravity = Gravity.CENTER
+        setPadding(24, 24, 24, 24)
+    }
+
     private val confirmationText = TextView(context).apply {
         textSize = 16f
         gravity = Gravity.CENTER
-        visibility = android.view.View.GONE
+        visibility = View.GONE
         setPadding(16, 20, 16, 8)
     }
 
     private val confirmAlarmButton = Button(context).apply {
         text = "Confirm Alarm"
-        visibility = android.view.View.GONE
+        visibility = View.GONE
         setOnClickListener {
             onConfirmAlarm()
         }
@@ -43,17 +50,17 @@ class AuraScreen(
 
     private val cancelAlarmButton = Button(context).apply {
         text = "Cancel"
-        visibility = android.view.View.GONE
+        visibility = View.GONE
         setOnClickListener {
             onCancelAlarm()
         }
     }
 
-    val statusText = TextView(context).apply {
-        text = "Ready to help."
-        textSize = 18f
-        gravity = Gravity.CENTER
-        setPadding(24, 24, 24, 24)
+    private val voiceButton = Button(context).apply {
+        text = "Mute Voice"
+        setOnClickListener {
+            onToggleVoice()
+        }
     }
 
     val rootView = LinearLayout(context).apply {
@@ -99,7 +106,7 @@ class AuraScreen(
         }
 
         val helpText = TextView(context).apply {
-            text = "Try: “turn on flashlight” or “open YouTube”"
+            text = "Try: “turn on flashlight”, “open YouTube”, or “set alarm for 7 AM”"
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(16, 20, 16, 12)
@@ -113,32 +120,6 @@ class AuraScreen(
                 false
             }
         }
-
-        addView(
-            confirmationText,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        addView(
-            confirmAlarmButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
-
-        addView(
-            cancelAlarmButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = 8
-            }
-        )
 
         addView(
             titleText,
@@ -197,6 +178,42 @@ class AuraScreen(
         )
 
         addView(
+            voiceButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
+
+        addView(
+            confirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmAlarmButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelAlarmButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
+
+        addView(
             onButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -227,14 +244,22 @@ class AuraScreen(
 
     fun showAlarmConfirmation(message: String) {
         confirmationText.text = message
-        confirmationText.visibility = android.view.View.VISIBLE
-        confirmAlarmButton.visibility = android.view.View.VISIBLE
-        cancelAlarmButton.visibility = android.view.View.VISIBLE
+        confirmationText.visibility = View.VISIBLE
+        confirmAlarmButton.visibility = View.VISIBLE
+        cancelAlarmButton.visibility = View.VISIBLE
     }
 
     fun hideAlarmConfirmation() {
-        confirmationText.visibility = android.view.View.GONE
-        confirmAlarmButton.visibility = android.view.View.GONE
-        cancelAlarmButton.visibility = android.view.View.GONE
+        confirmationText.visibility = View.GONE
+        confirmAlarmButton.visibility = View.GONE
+        cancelAlarmButton.visibility = View.GONE
+    }
+
+    fun updateVoiceButton(isMuted: Boolean) {
+        voiceButton.text = if (isMuted) {
+            "Unmute Voice"
+        } else {
+            "Mute Voice"
+        }
     }
 }

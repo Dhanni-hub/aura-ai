@@ -15,6 +15,7 @@ import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
 import com.auraai.app.tools.apps.SupportedApps
 import com.auraai.app.tools.flashlight.FlashlightTool
+import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.ui.AuraScreen
 
 class MainActivity : AppCompatActivity() {
@@ -25,6 +26,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var flashlightTool: FlashlightTool
     private lateinit var appLaunchTool: AppLaunchTool
     private lateinit var alarmTool: AlarmTool
+    private lateinit var speechTool: SpeechTool
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
@@ -66,6 +68,9 @@ class MainActivity : AppCompatActivity() {
             },
             onCancelAlarm = {
                 cancelPendingAlarm()
+            },
+            onToggleVoice = {
+                toggleVoice()
             }
         )
 
@@ -94,13 +99,54 @@ class MainActivity : AppCompatActivity() {
         appLaunchTool = AppLaunchTool(this)
         alarmTool = AlarmTool(this)
 
+        speechTool = SpeechTool(
+            context = this,
+            onReady = {
+                runOnUiThread {
+                    auraScreen.updateVoiceButton(
+                        isMuted = speechTool.isMuted()
+                    )
+                }
+            },
+            onUnavailable = {
+                runOnUiThread {
+                    auraScreen.showStatus(
+                        "Voice output is unavailable on this device."
+                    )
+                }
+            }
+        )
+
         setContentView(auraScreen.rootView)
         renderState(AssistantUiState.Idle)
     }
 
     override fun onDestroy() {
         flashlightTool.release()
+        speechTool.release()
         super.onDestroy()
+    }
+
+    private fun toggleVoice() {
+        val newMutedState = !speechTool.isMuted()
+
+        speechTool.setMuted(newMutedState)
+
+        auraScreen.updateVoiceButton(
+            isMuted = newMutedState
+        )
+
+        auraScreen.showStatus(
+            if (newMutedState) {
+                "Voice responses muted."
+            } else {
+                "Voice responses enabled."
+            }
+        )
+
+        if (!newMutedState) {
+            speechTool.speak("Voice responses enabled.")
+        }
     }
 
     private fun handleTypedCommand(input: String) {
@@ -292,21 +338,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderState(state: AssistantUiState) {
-        when (state) {
+        val message = when (state) {
             AssistantUiState.Idle -> {
-                auraScreen.showStatus("Ready to help.")
+                "Ready to help."
             }
 
             is AssistantUiState.Processing -> {
-                auraScreen.showStatus(state.message)
+                state.message
             }
 
             is AssistantUiState.Success -> {
-                auraScreen.showStatus(state.message)
+                state.message
             }
 
             is AssistantUiState.Error -> {
-                auraScreen.showStatus(state.message)
+                state.message
+            }
+        }
+
+        auraScreen.showStatus(message)
+
+        when (state) {
+            AssistantUiState.Idle -> Unit
+
+            is AssistantUiState.Processing,
+            is AssistantUiState.Success,
+            is AssistantUiState.Error -> {
+                speechTool.speak(message)
             }
         }
     }
