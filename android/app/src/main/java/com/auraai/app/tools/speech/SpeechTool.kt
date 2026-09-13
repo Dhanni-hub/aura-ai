@@ -1,14 +1,17 @@
 package com.auraai.app.tools.speech
 
 import android.content.Context
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 import java.util.UUID
 
 class SpeechTool(
     context: Context,
     private val onReady: () -> Unit = {},
-    private val onUnavailable: () -> Unit = {}
+    private val onUnavailable: () -> Unit = {},
+    private val onListenAfterSpeech: () -> Unit = {}
 ) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
@@ -16,6 +19,8 @@ class SpeechTool(
     private var textToSpeech: TextToSpeech? = null
     private var isReady = false
     private var isMuted = false
+
+    private var listenAfterUtteranceId: String? = null
 
     init {
         textToSpeech = TextToSpeech(
@@ -50,20 +55,94 @@ class SpeechTool(
         engine.setSpeechRate(1.0f)
         engine.setPitch(1.0f)
 
+        engine.setOnUtteranceProgressListener(
+            object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String) = Unit
+
+                override fun onDone(utteranceId: String) {
+                    handleUtteranceFinished(utteranceId)
+                }
+
+                override fun onError(utteranceId: String) {
+                    handleUtteranceFinished(utteranceId)
+                }
+
+                override fun onError(
+                    utteranceId: String,
+                    errorCode: Int
+                ) {
+                    handleUtteranceFinished(utteranceId)
+                }
+
+                override fun onStop(
+                    utteranceId: String,
+                    interrupted: Boolean
+                ) {
+                    if (!interrupted) {
+                        handleUtteranceFinished(utteranceId)
+                    }
+                }
+
+                override fun onBeginSynthesis(
+                    utteranceId: String,
+                    sampleRateInHz: Int,
+                    audioFormat: Int,
+                    channelCount: Int
+                ) = Unit
+
+                override fun onAudioAvailable(
+                    utteranceId: String,
+                    audio: ByteArray
+                ) = Unit
+
+                override fun onRangeStart(
+                    utteranceId: String,
+                    start: Int,
+                    end: Int,
+                    frame: Int
+                ) = Unit
+            }
+        )
+
         isReady = true
         onReady()
     }
 
     fun speak(message: String) {
+        speak(
+            message = message,
+            listenAfterSpeech = false
+        )
+    }
+
+    fun speakAndListen(message: String) {
+        speak(
+            message = message,
+            listenAfterSpeech = true
+        )
+    }
+
+    fun speak(
+        message: String,
+        listenAfterSpeech: Boolean
+    ) {
         if (!isReady || isMuted || message.isBlank()) {
             return
+        }
+
+        val utteranceId = UUID.randomUUID().toString()
+
+        listenAfterUtteranceId = if (listenAfterSpeech) {
+            utteranceId
+        } else {
+            null
         }
 
         textToSpeech?.speak(
             message,
             TextToSpeech.QUEUE_FLUSH,
-            null,
-            UUID.randomUUID().toString()
+            Bundle(),
+            utteranceId
         )
     }
 
@@ -80,13 +159,26 @@ class SpeechTool(
     }
 
     fun stop() {
+        listenAfterUtteranceId = null
         textToSpeech?.stop()
     }
 
     fun release() {
+        listenAfterUtteranceId = null
         textToSpeech?.stop()
         textToSpeech?.shutdown()
         textToSpeech = null
         isReady = false
+    }
+
+    private fun handleUtteranceFinished(
+        utteranceId: String
+    ) {
+        if (utteranceId != listenAfterUtteranceId) {
+            return
+        }
+
+        listenAfterUtteranceId = null
+        onListenAfterSpeech()
     }
 }

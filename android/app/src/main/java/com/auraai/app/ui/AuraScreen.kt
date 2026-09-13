@@ -245,7 +245,7 @@ class AuraScreen(
         }
 
         val helpText = TextView(context).apply {
-            text = "Try: “add contact John 08012345678”, “text Mum hello”, “close WhatsApp”, “call John”, or “set alarm for 7 AM”"
+            text = "Try: “send a message”. Aura will ask who to message and what to say."
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(16, 20, 16, 12)

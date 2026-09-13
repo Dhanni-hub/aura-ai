@@ -262,6 +262,9 @@ class MainActivity : AppCompatActivity() {
                         "Voice output is unavailable on this device."
                     )
                 }
+            },
+            onListenAfterSpeech = {
+                Unit
             }
         )
 
@@ -371,6 +374,8 @@ class MainActivity : AppCompatActivity() {
                     is VoiceDialogueState.AwaitingContactChoice,
                     is VoiceDialogueState.AwaitingAppChoice,
                     is VoiceDialogueState.AwaitingMessageContactChoice,
+                    is VoiceDialogueState.AwaitingMessageRecipient,
+                    is VoiceDialogueState.AwaitingMessageBody,
                     VoiceDialogueState.None -> {
                         repeatDialoguePrompt(
                             "Say first, second, third, fourth, or fifth."
@@ -456,6 +461,8 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingAppManagementConfirmation,
             is VoiceDialogueState.AwaitingMessageConfirmation,
             is VoiceDialogueState.AwaitingAddContactConfirmation,
+            is VoiceDialogueState.AwaitingMessageRecipient,
+            is VoiceDialogueState.AwaitingMessageBody,
             VoiceDialogueState.None -> {
                 repeatDialoguePrompt(
                     "Please say yes, no, cancel, or repeat."
@@ -471,6 +478,18 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingMessageContactChoice -> {
                 repeatDialoguePrompt(
                     "Please say first, second, third, fourth, fifth, cancel, or repeat."
+                )
+            }
+
+            is VoiceDialogueState.AwaitingMessageRecipient -> {
+                repeatDialoguePrompt(
+                    "Please say the name or phone number of the person you want to message, cancel, or repeat."
+                )
+            }
+
+            is VoiceDialogueState.AwaitingMessageBody -> {
+                repeatDialoguePrompt(
+                    "Please say the message you want to send, cancel, or repeat."
                 )
             }
 
@@ -521,6 +540,14 @@ class MainActivity : AppCompatActivity() {
             }
 
             is VoiceDialogueState.AwaitingAddContactConfirmation -> {
+                state.prompt
+            }
+
+            is VoiceDialogueState.AwaitingMessageRecipient -> {
+                state.prompt
+            }
+
+            is VoiceDialogueState.AwaitingMessageBody -> {
                 state.prompt
             }
 
@@ -595,6 +622,18 @@ class MainActivity : AppCompatActivity() {
                 renderState(
                     AssistantUiState.Success(
                         "App selection cancelled."
+                    )
+                )
+            }
+
+            is VoiceDialogueState.AwaitingMessageRecipient,
+            is VoiceDialogueState.AwaitingMessageBody -> {
+                clearPendingMessage()
+                clearVoiceDialogue()
+
+                renderState(
+                    AssistantUiState.Success(
+                        "Message composition cancelled."
                     )
                 )
             }

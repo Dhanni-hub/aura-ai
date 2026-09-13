@@ -38,4 +38,13 @@ sealed interface VoiceDialogueState {
     data class AwaitingAddContactConfirmation(
         val prompt: String
     ) : VoiceDialogueState
+
+    data class AwaitingMessageRecipient(
+        val prompt: String
+    ) : VoiceDialogueState
+
+    data class AwaitingMessageBody(
+        val prompt: String,
+        val recipientName: String
+    ) : VoiceDialogueState
 }
