@@ -17,10 +17,11 @@ class AuraScreen(
     onRunTypedCommand: (String) -> Unit,
     onConfirmAlarm: () -> Unit,
     onCancelAlarm: () -> Unit,
-    onToggleVoice: () -> Unit
+    onToggleVoice: () -> Unit,
+    onStartVoiceInput: () -> Unit
 ) {
     private val commandInput = EditText(context).apply {
-        hint = "Type a command..."
+        hint = "Type or speak a command..."
         textSize = 16f
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_DONE
@@ -60,6 +61,13 @@ class AuraScreen(
         text = "Mute Voice"
         setOnClickListener {
             onToggleVoice()
+        }
+    }
+
+    private val tapToTalkButton = Button(context).apply {
+        text = "Tap to Talk"
+        setOnClickListener {
+            onStartVoiceInput()
         }
     }
 
@@ -106,7 +114,7 @@ class AuraScreen(
         }
 
         val helpText = TextView(context).apply {
-            text = "Try: “turn on flashlight”, “open YouTube”, or “set alarm for 7 AM”"
+            text = "Try typing or saying: “turn on flashlight”, “open YouTube”, or “set alarm for 7 AM”"
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(16, 20, 16, 12)
@@ -166,6 +174,16 @@ class AuraScreen(
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
                 topMargin = 12
+            }
+        )
+
+        addView(
+            tapToTalkButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
             }
         )
 
@@ -240,6 +258,20 @@ class AuraScreen(
 
     fun clearCommandInput() {
         commandInput.text.clear()
+    }
+
+    fun showRecognizedCommand(transcript: String) {
+        commandInput.setText(transcript)
+        commandInput.setSelection(transcript.length)
+    }
+
+    fun updateVoiceInputButton(isListening: Boolean) {
+        tapToTalkButton.isEnabled = !isListening
+        tapToTalkButton.text = if (isListening) {
+            "Listening..."
+        } else {
+            "Tap to Talk"
+        }
     }
 
     fun showAlarmConfirmation(message: String) {

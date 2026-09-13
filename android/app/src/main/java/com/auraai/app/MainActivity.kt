@@ -16,6 +16,7 @@ import com.auraai.app.tools.apps.AppLaunchTool
 import com.auraai.app.tools.apps.SupportedApps
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.speech.SpeechTool
+import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.ui.AuraScreen
 
 class MainActivity : AppCompatActivity() {
@@ -27,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appLaunchTool: AppLaunchTool
     private lateinit var alarmTool: AlarmTool
     private lateinit var speechTool: SpeechTool
+    private lateinit var voiceInputTool: VoiceInputTool
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
@@ -44,6 +46,21 @@ class MainActivity : AppCompatActivity() {
                 renderState(
                     AssistantUiState.Error(
                         "Camera permission was denied. Aura needs it to control the flashlight."
+                    )
+                )
+            }
+        }
+
+    private val microphonePermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                startVoiceInput()
+            } else {
+                renderState(
+                    AssistantUiState.Error(
+                        "Microphone permission was denied. Tap to Talk needs it for voice commands."
                     )
                 )
             }
@@ -71,6 +88,9 @@ class MainActivity : AppCompatActivity() {
             },
             onToggleVoice = {
                 toggleVoice()
+            },
+            onStartVoiceInput = {
+                requestVoiceInput()
             }
         )
 
@@ -117,6 +137,40 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        voiceInputTool = VoiceInputTool(
+            context = this,
+            onListeningStarted = {
+                runOnUiThread {
+                    auraScreen.updateVoiceInputButton(
+                        isListening = true
+                    )
+                    auraScreen.showStatus(
+                        "Listening..."
+                    )
+                }
+            },
+            onListeningFinished = {
+                runOnUiThread {
+                    auraScreen.updateVoiceInputButton(
+                        isListening = false
+                    )
+                }
+            },
+            onTranscriptReceived = { transcript ->
+                runOnUiThread {
+                    auraScreen.showRecognizedCommand(transcript)
+                    handleTypedCommand(transcript)
+                }
+            },
+            onError = { message ->
+                runOnUiThread {
+                    renderState(
+                        AssistantUiState.Error(message)
+                    )
+                }
+            }
+        )
+
         setContentView(auraScreen.rootView)
         renderState(AssistantUiState.Idle)
     }
@@ -124,7 +178,28 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         flashlightTool.release()
         speechTool.release()
+        voiceInputTool.release()
         super.onDestroy()
+    }
+
+    private fun requestVoiceInput() {
+        val permissionGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (permissionGranted) {
+            startVoiceInput()
+        } else {
+            microphonePermissionLauncher.launch(
+                Manifest.permission.RECORD_AUDIO
+            )
+        }
+    }
+
+    private fun startVoiceInput() {
+        speechTool.stop()
+        voiceInputTool.startListening()
     }
 
     private fun toggleVoice() {
@@ -174,7 +249,7 @@ class MainActivity : AppCompatActivity() {
             AuraCommand.Empty -> {
                 renderState(
                     AssistantUiState.Error(
-                        "Type a command first."
+                        "Type or say a command first."
                     )
                 )
             }
@@ -231,7 +306,7 @@ class MainActivity : AppCompatActivity() {
 
         renderState(
             AssistantUiState.Processing(
-                "Waiting for alarm confirmation."
+                "Set an alarm for ${formatAlarmTime(time)}?"
             )
         )
     }
