@@ -21,6 +21,7 @@ import com.auraai.app.tools.apps.AppManagementTool
 import com.auraai.app.tools.apps.LaunchableApp
 import com.auraai.app.tools.apps.SupportedApps
 import com.auraai.app.tools.calls.CallTool
+import com.auraai.app.tools.contacts.ContactEditorTool
 import com.auraai.app.tools.contacts.ContactLookupTool
 import com.auraai.app.tools.contacts.ContactMatch
 import com.auraai.app.tools.flashlight.FlashlightTool
@@ -43,22 +44,30 @@ class MainActivity : AppCompatActivity() {
     private lateinit var alarmTool: AlarmTool
     private lateinit var callTool: CallTool
     private lateinit var contactLookupTool: ContactLookupTool
+    private lateinit var contactEditorTool: ContactEditorTool
     private lateinit var smsTool: SmsTool
     private lateinit var speechTool: SpeechTool
     private lateinit var voiceInputTool: VoiceInputTool
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
+
     private var pendingPhoneNumber: String? = null
     private var pendingContactName: String? = null
     private var pendingContactDisplayName: String? = null
     private var pendingContactChoices: List<ContactMatch> = emptyList()
+
     private var pendingAppChoices: List<LaunchableApp> = emptyList()
     private var pendingManagedApp: LaunchableApp? = null
+
     private var pendingMessagePhoneNumber: String? = null
     private var pendingMessageContactName: String? = null
     private var pendingMessageText: String? = null
-    private var pendingMessageContactChoices: List<ContactMatch> = emptyList()
+    private var pendingMessageContactChoices: List<ContactMatch> =
+        emptyList()
+
+    private var pendingNewContactName: String? = null
+    private var pendingNewContactPhoneNumber: String? = null
 
     private var voiceDialogueState: VoiceDialogueState =
         VoiceDialogueState.None
@@ -124,6 +133,7 @@ class MainActivity : AppCompatActivity() {
                 findContactForMessage(contactName)
             } else {
                 clearPendingMessage()
+
                 renderState(
                     AssistantUiState.Error(
                         "Contacts permission was denied. Aura needs it to find a message recipient by name."
@@ -140,6 +150,7 @@ class MainActivity : AppCompatActivity() {
                 placeConfirmedCall()
             } else {
                 cancelPendingCall()
+
                 renderState(
                     AssistantUiState.Error(
                         "Phone-call permission was denied. Aura cannot place calls directly."
@@ -186,6 +197,12 @@ class MainActivity : AppCompatActivity() {
             onCancelMessage = {
                 cancelPendingMessage()
             },
+            onConfirmAddContact = {
+                confirmPendingAddContact()
+            },
+            onCancelAddContact = {
+                cancelPendingAddContact()
+            },
             onToggleVoice = {
                 toggleVoice()
             },
@@ -227,6 +244,7 @@ class MainActivity : AppCompatActivity() {
         alarmTool = AlarmTool(this)
         callTool = CallTool(this)
         contactLookupTool = ContactLookupTool(this)
+        contactEditorTool = ContactEditorTool(this)
         smsTool = SmsTool(this)
 
         speechTool = SpeechTool(
@@ -254,6 +272,7 @@ class MainActivity : AppCompatActivity() {
                     auraScreen.updateVoiceInputButton(
                         isListening = true
                     )
+
                     auraScreen.showStatus("Listening...")
                 }
             },
@@ -345,6 +364,10 @@ class MainActivity : AppCompatActivity() {
                         confirmPendingMessage()
                     }
 
+                    is VoiceDialogueState.AwaitingAddContactConfirmation -> {
+                        confirmPendingAddContact()
+                    }
+
                     is VoiceDialogueState.AwaitingContactChoice,
                     is VoiceDialogueState.AwaitingAppChoice,
                     is VoiceDialogueState.AwaitingMessageContactChoice,
@@ -432,6 +455,7 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingCallConfirmation,
             is VoiceDialogueState.AwaitingAppManagementConfirmation,
             is VoiceDialogueState.AwaitingMessageConfirmation,
+            is VoiceDialogueState.AwaitingAddContactConfirmation,
             VoiceDialogueState.None -> {
                 repeatDialoguePrompt(
                     "Please say yes, no, cancel, or repeat."
@@ -453,7 +477,8 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingAlarmConfirmation,
             is VoiceDialogueState.AwaitingCallConfirmation,
             is VoiceDialogueState.AwaitingAppManagementConfirmation,
-            is VoiceDialogueState.AwaitingMessageConfirmation -> {
+            is VoiceDialogueState.AwaitingMessageConfirmation,
+            is VoiceDialogueState.AwaitingAddContactConfirmation -> {
                 repeatDialoguePrompt(
                     "Please say yes, no, cancel, or repeat."
                 )
@@ -495,6 +520,10 @@ class MainActivity : AppCompatActivity() {
                 state.prompt
             }
 
+            is VoiceDialogueState.AwaitingAddContactConfirmation -> {
+                state.prompt
+            }
+
             VoiceDialogueState.None -> {
                 "There is nothing to repeat."
             }
@@ -529,10 +558,15 @@ class MainActivity : AppCompatActivity() {
                 cancelPendingMessage()
             }
 
+            is VoiceDialogueState.AwaitingAddContactConfirmation -> {
+                cancelPendingAddContact()
+            }
+
             is VoiceDialogueState.AwaitingContactChoice -> {
                 pendingContactChoices = emptyList()
                 auraScreen.hideContactChoices()
                 clearVoiceDialogue()
+
                 renderState(
                     AssistantUiState.Success(
                         "Contact selection cancelled."
@@ -545,6 +579,7 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.hideContactChoices()
                 clearPendingMessage()
                 clearVoiceDialogue()
+
                 renderState(
                     AssistantUiState.Success(
                         "Message recipient selection cancelled."
@@ -556,6 +591,7 @@ class MainActivity : AppCompatActivity() {
                 pendingAppChoices = emptyList()
                 auraScreen.hideAppChoices()
                 clearVoiceDialogue()
+
                 renderState(
                     AssistantUiState.Success(
                         "App selection cancelled."
@@ -610,10 +646,12 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideContactChoices()
         auraScreen.hideAppManagementConfirmation()
         auraScreen.hideMessageConfirmation()
+        auraScreen.hideAddContactConfirmation()
 
         pendingAppChoices = emptyList()
         pendingContactChoices = emptyList()
         pendingMessageContactChoices = emptyList()
+
         clearVoiceDialogue()
 
         when (val command = commandRouter.route(input)) {
@@ -649,6 +687,7 @@ class MainActivity : AppCompatActivity() {
 
             is AuraCommand.CallNumber -> {
                 auraScreen.clearCommandInput()
+
                 requestCallConfirmation(
                     phoneNumber = command.phoneNumber,
                     contactName = null
@@ -662,6 +701,7 @@ class MainActivity : AppCompatActivity() {
 
             is AuraCommand.SendMessageToNumber -> {
                 auraScreen.clearCommandInput()
+
                 requestMessageConfirmation(
                     phoneNumber = command.phoneNumber,
                     contactName = null,
@@ -671,9 +711,19 @@ class MainActivity : AppCompatActivity() {
 
             is AuraCommand.SendMessageToContact -> {
                 auraScreen.clearCommandInput()
+
                 requestMessageContactLookup(
                     contactName = command.contactName,
                     message = command.message
+                )
+            }
+
+            is AuraCommand.AddContact -> {
+                auraScreen.clearCommandInput()
+
+                requestAddContactConfirmation(
+                    displayName = command.displayName,
+                    phoneNumber = command.phoneNumber
                 )
             }
 
@@ -716,7 +766,7 @@ class MainActivity : AppCompatActivity() {
 
         renderState(
             AssistantUiState.Error(
-                "I do not support that command yet. Try “open WhatsApp”, “close WhatsApp”, “call John”, “text Mum hello”, or “set alarm for 7 AM.”"
+                "I do not support that command yet. Try “add contact John 08012345678”, “open WhatsApp”, “close WhatsApp”, “call John”, “text Mum hello”, or “set alarm for 7 AM.”"
             )
         )
     }
@@ -768,6 +818,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         pendingAppChoices = matches
+
         voiceDialogueState =
             VoiceDialogueState.AwaitingAppChoice(
                 prompt = prompt,
@@ -784,7 +835,8 @@ class MainActivity : AppCompatActivity() {
     private fun requestAppManagementConfirmation(app: LaunchableApp) {
         pendingManagedApp = app
 
-        val prompt = "Open Android settings for ${app.label}? Say yes or no."
+        val prompt =
+            "Open Android settings for ${app.label}? Say yes or no."
 
         voiceDialogueState =
             VoiceDialogueState.AwaitingAppManagementConfirmation(
@@ -805,6 +857,7 @@ class MainActivity : AppCompatActivity() {
 
         if (app == null) {
             clearVoiceDialogue()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no app management request to confirm."
@@ -895,6 +948,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         pendingContactChoices = matches
+
         voiceDialogueState =
             VoiceDialogueState.AwaitingContactChoice(
                 prompt = prompt,
@@ -949,6 +1003,7 @@ class MainActivity : AppCompatActivity() {
 
         if (phoneNumber == null) {
             clearVoiceDialogue()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no pending call to confirm."
@@ -976,6 +1031,7 @@ class MainActivity : AppCompatActivity() {
 
         if (phoneNumber == null) {
             clearVoiceDialogue()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no pending call to place."
@@ -1038,6 +1094,7 @@ class MainActivity : AppCompatActivity() {
 
         if (message.isNullOrBlank()) {
             clearPendingMessage()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no message text to send."
@@ -1056,6 +1113,7 @@ class MainActivity : AppCompatActivity() {
 
         if (matches.isEmpty()) {
             clearPendingMessage()
+
             renderState(
                 AssistantUiState.Error(
                     "I could not find a phone contact named $contactName."
@@ -1085,6 +1143,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         pendingMessageContactChoices = matches
+
         voiceDialogueState =
             VoiceDialogueState.AwaitingMessageContactChoice(
                 prompt = prompt,
@@ -1103,6 +1162,7 @@ class MainActivity : AppCompatActivity() {
 
         if (message.isNullOrBlank()) {
             clearPendingMessage()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no message text to send."
@@ -1157,6 +1217,7 @@ class MainActivity : AppCompatActivity() {
         if (phoneNumber.isNullOrBlank() || message.isNullOrBlank()) {
             clearPendingMessage()
             clearVoiceDialogue()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no pending message to confirm."
@@ -1196,6 +1257,82 @@ class MainActivity : AppCompatActivity() {
         pendingMessageContactName = null
         pendingMessageText = null
         pendingMessageContactChoices = emptyList()
+    }
+
+    private fun requestAddContactConfirmation(
+        displayName: String,
+        phoneNumber: String
+    ) {
+        pendingNewContactName = displayName
+        pendingNewContactPhoneNumber = phoneNumber
+
+        val prompt =
+            "Open the Contacts editor to add $displayName with $phoneNumber? Say yes or no."
+
+        voiceDialogueState =
+            VoiceDialogueState.AwaitingAddContactConfirmation(
+                prompt = prompt
+            )
+
+        auraScreen.showAddContactConfirmation(
+            "Open the Contacts editor to add $displayName with $phoneNumber?"
+        )
+
+        renderState(
+            AssistantUiState.Processing(prompt)
+        )
+    }
+
+    private fun confirmPendingAddContact() {
+        val displayName = pendingNewContactName
+        val phoneNumber = pendingNewContactPhoneNumber
+
+        if (displayName.isNullOrBlank() || phoneNumber.isNullOrBlank()) {
+            clearPendingAddContact()
+            clearVoiceDialogue()
+
+            renderState(
+                AssistantUiState.Error(
+                    "There is no pending contact to add."
+                )
+            )
+            return
+        }
+
+        auraScreen.hideAddContactConfirmation()
+        clearPendingAddContact()
+        clearVoiceDialogue()
+
+        when (
+            val result = contactEditorTool.openAddContactEditor(
+                displayName = displayName,
+                phoneNumber = phoneNumber
+            )
+        ) {
+            is ToolResult.Success -> {
+                renderState(
+                    AssistantUiState.Success(result.message)
+                )
+            }
+
+            is ToolResult.Failure -> {
+                renderState(
+                    AssistantUiState.Error(result.message)
+                )
+            }
+        }
+    }
+
+    private fun cancelPendingAddContact() {
+        auraScreen.hideAddContactConfirmation()
+        clearPendingAddContact()
+        clearVoiceDialogue()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun clearPendingAddContact() {
+        pendingNewContactName = null
+        pendingNewContactPhoneNumber = null
     }
 
     private fun handleSelectedContact(match: ContactMatch) {
@@ -1277,6 +1414,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         pendingAppChoices = matches
+
         voiceDialogueState =
             VoiceDialogueState.AwaitingAppChoice(
                 prompt = prompt,
@@ -1390,6 +1528,7 @@ class MainActivity : AppCompatActivity() {
 
         if (time == null) {
             clearVoiceDialogue()
+
             renderState(
                 AssistantUiState.Error(
                     "There is no pending alarm to confirm."
@@ -1455,7 +1594,10 @@ class MainActivity : AppCompatActivity() {
             runFlashlightCommand(enabled)
         } else {
             pendingTorchState = enabled
-            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+
+            cameraPermissionLauncher.launch(
+                Manifest.permission.CAMERA
+            )
         }
     }
 

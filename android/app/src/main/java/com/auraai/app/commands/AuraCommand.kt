@@ -38,6 +38,11 @@ sealed interface AuraCommand {
         val message: String
     ) : AuraCommand
 
+    data class AddContact(
+        val displayName: String,
+        val phoneNumber: String
+    ) : AuraCommand
+
     data object Empty : AuraCommand
 
     data object Unsupported : AuraCommand

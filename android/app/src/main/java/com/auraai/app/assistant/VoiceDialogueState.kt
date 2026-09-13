@@ -34,4 +34,8 @@ sealed interface VoiceDialogueState {
         val prompt: String,
         val choiceCount: Int
     ) : VoiceDialogueState
+
+    data class AwaitingAddContactConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
 }

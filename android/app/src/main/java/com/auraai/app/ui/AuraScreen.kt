@@ -26,6 +26,8 @@ class AuraScreen(
     onCancelAppManagement: () -> Unit,
     onConfirmMessage: () -> Unit,
     onCancelMessage: () -> Unit,
+    onConfirmAddContact: () -> Unit,
+    onCancelAddContact: () -> Unit,
     onToggleVoice: () -> Unit,
     onStartVoiceInput: () -> Unit,
     private val onAppSelected: (LaunchableApp) -> Unit,
@@ -137,6 +139,29 @@ class AuraScreen(
         }
     }
 
+    private val addContactConfirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val confirmAddContactButton = Button(context).apply {
+        text = "Open Contact Editor"
+        visibility = View.GONE
+        setOnClickListener {
+            onConfirmAddContact()
+        }
+    }
+
+    private val cancelAddContactButton = Button(context).apply {
+        text = "Cancel Contact"
+        visibility = View.GONE
+        setOnClickListener {
+            onCancelAddContact()
+        }
+    }
+
     private val voiceButton = Button(context).apply {
         text = "Mute Voice"
         setOnClickListener {
@@ -220,7 +245,7 @@ class AuraScreen(
         }
 
         val helpText = TextView(context).apply {
-            text = "Try: “open WhatsApp”, “close WhatsApp”, “call John”, “text Mum hello”, “turn on flashlight”, or “set alarm for 7 AM”"
+            text = "Try: “add contact John 08012345678”, “text Mum hello”, “close WhatsApp”, “call John”, or “set alarm for 7 AM”"
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(16, 20, 16, 12)
@@ -448,6 +473,32 @@ class AuraScreen(
         )
 
         addView(
+            addContactConfirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmAddContactButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelAddContactButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
+
+        addView(
             onButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -647,6 +698,26 @@ class AuraScreen(
         messageConfirmationText.visibility = View.GONE
         confirmMessageButton.visibility = View.GONE
         cancelMessageButton.visibility = View.GONE
+    }
+
+    fun showAddContactConfirmation(message: String) {
+        addContactConfirmationText.text = message
+        addContactConfirmationText.visibility = View.VISIBLE
+        confirmAddContactButton.visibility = View.VISIBLE
+        cancelAddContactButton.visibility = View.VISIBLE
+
+        rootView.post {
+            rootView.smoothScrollTo(
+                0,
+                addContactConfirmationText.top
+            )
+        }
+    }
+
+    fun hideAddContactConfirmation() {
+        addContactConfirmationText.visibility = View.GONE
+        confirmAddContactButton.visibility = View.GONE
+        cancelAddContactButton.visibility = View.GONE
     }
 
     fun updateVoiceButton(isMuted: Boolean) {

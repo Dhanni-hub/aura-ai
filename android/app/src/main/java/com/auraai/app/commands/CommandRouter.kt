@@ -5,120 +5,109 @@ import java.util.Locale
 class CommandRouter {
 
     fun route(input: String): AuraCommand {
-        val command = input
-            .lowercase(Locale.US)
-            .trim()
-            .replace(Regex("\\s+"), " ")
+        val command = normalizeInput(input)
 
         if (command.isBlank()) {
             return AuraCommand.Empty
         }
 
         return when {
-            command in setOf(
-                "turn on flashlight",
-                "flashlight on",
-                "turn flashlight on"
-            ) -> {
+            isFlashlightOnCommand(command) -> {
                 AuraCommand.TurnFlashlightOn
             }
 
-            command in setOf(
-                "turn off flashlight",
-                "flashlight off",
-                "turn flashlight off"
-            ) -> {
+            isFlashlightOffCommand(command) -> {
                 AuraCommand.TurnFlashlightOff
             }
 
-            command in setOf(
-                "close aura",
-                "close yourself",
-                "exit aura",
-                "exit",
-                "quit aura"
-            ) -> {
+            isCloseAuraCommand(command) -> {
                 AuraCommand.CloseAura
             }
 
-            command.startsWith("close ") ||
-                command.startsWith("manage ") -> {
-                val appAlias = command
-                    .replaceFirst(
-                        Regex("^(close|manage)\\s+"),
-                        ""
-                    )
-                    .trim()
-
-                if (appAlias.isBlank()) {
-                    AuraCommand.Unsupported
-                } else {
-                    AuraCommand.ManageApp(appAlias)
-                }
+            startsWithAny(
+                command,
+                "add contact ",
+                "add contacts ",
+                "add a contact ",
+                "add new contact ",
+                "create contact ",
+                "create contacts ",
+                "create a contact ",
+                "create new contact ",
+                "save contact ",
+                "save contacts ",
+                "save a contact ",
+                "save new contact "
+            ) -> {
+                parseAddContactCommand(command)
             }
 
-            command.startsWith("open ") -> {
-                val appAlias = command
-                    .removePrefix("open ")
-                    .trim()
-
-                if (appAlias.isBlank()) {
-                    AuraCommand.Unsupported
-                } else {
-                    AuraCommand.OpenApp(appAlias)
-                }
+            startsWithAny(
+                command,
+                "close ",
+                "manage ",
+                "stop ",
+                "force stop ",
+                "app info ",
+                "open settings for "
+            ) -> {
+                parseManageAppCommand(command)
             }
 
-            command.startsWith("set alarm") ||
-                command.startsWith("set an alarm") -> {
-                val time = AlarmTime.parse(command)
-
-                if (time != null) {
-                    AuraCommand.SetAlarm(time)
-                } else {
-                    AuraCommand.Unsupported
-                }
+            startsWithAny(
+                command,
+                "open ",
+                "launch ",
+                "start ",
+                "run "
+            ) -> {
+                parseOpenAppCommand(command)
             }
 
-            command.startsWith("call ") -> {
-                val target = command
-                    .removePrefix("call ")
-                    .trim()
-
-                if (target.isBlank()) {
-                    AuraCommand.Unsupported
-                } else {
-                    val phoneNumber = normalizePhoneNumber(target)
-
-                    if (phoneNumber != null) {
-                        AuraCommand.CallNumber(phoneNumber)
-                    } else {
-                        AuraCommand.CallContact(target)
-                    }
-                }
+            startsWithAny(
+                command,
+                "set alarm",
+                "set an alarm",
+                "create alarm",
+                "create an alarm",
+                "wake me",
+                "wake me up"
+            ) -> {
+                parseAlarmCommand(command)
             }
 
-            command.startsWith("dial ") ||
-                command.startsWith("phone ") -> {
-                val rawNumber = command
-                    .replaceFirst(
-                        Regex("^(dial|phone)\\s+"),
-                        ""
-                    )
-                    .trim()
-
-                val phoneNumber = normalizePhoneNumber(rawNumber)
-
-                if (phoneNumber != null) {
-                    AuraCommand.CallNumber(phoneNumber)
-                } else {
-                    AuraCommand.Unsupported
-                }
+            startsWithAny(
+                command,
+                "call ",
+                "call my ",
+                "call the "
+            ) -> {
+                parseCallCommand(command)
             }
 
-            command.startsWith("text ") ||
-                command.startsWith("message ") ||
-                command.startsWith("sms ") -> {
+            startsWithAny(
+                command,
+                "dial ",
+                "dial the number ",
+                "phone ",
+                "phone number "
+            ) -> {
+                parseDialCommand(command)
+            }
+
+            startsWithAny(
+                command,
+                "text ",
+                "text my ",
+                "message ",
+                "message my ",
+                "sms ",
+                "send sms ",
+                "send a text to ",
+                "send text to ",
+                "send a message to ",
+                "send message to "
+            ) -> {
                 parseMessageCommand(command)
             }
 
@@ -128,12 +117,271 @@ class CommandRouter {
         }
     }
 
+    private fun normalizeInput(input: String): String {
+        return input
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9+:'\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun isFlashlightOnCommand(command: String): Boolean {
+        return command in setOf(
+            "turn on flashlight",
+            "turn on the flashlight",
+            "turn flashlight on",
+            "flashlight on",
+            "flash light on",
+            "turn on torch",
+            "turn on the torch",
+            "turn torch on",
+            "torch on",
+            "switch on flashlight",
+            "switch on the flashlight",
+            "switch on torch",
+            "switch on the torch",
+            "light on"
+        )
+    }
+
+    private fun isFlashlightOffCommand(command: String): Boolean {
+        return command in setOf(
+            "turn off flashlight",
+            "turn off the flashlight",
+            "turn flashlight off",
+            "flashlight off",
+            "flash light off",
+            "turn off torch",
+            "turn off the torch",
+            "turn torch off",
+            "torch off",
+            "switch off flashlight",
+            "switch off the flashlight",
+            "switch off torch",
+            "switch off the torch",
+            "put off flashlight",
+            "put off the flashlight",
+            "put off torch",
+            "put off the torch",
+            "light off"
+        )
+    }
+
+    private fun isCloseAuraCommand(command: String): Boolean {
+        return command in setOf(
+            "close aura",
+            "close the aura app",
+            "close yourself",
+            "close assistant",
+            "exit aura",
+            "exit assistant",
+            "quit aura",
+            "quit assistant",
+            "quit",
+            "exit"
+        )
+    }
+
+    private fun parseAddContactCommand(
+        command: String
+    ): AuraCommand {
+        val content = command
+            .replaceFirst(
+                Regex(
+                    "^(add|create|save)\\s+(?:a\\s+|new\\s+)?contacts?\\s+"
+                ),
+                ""
+            )
+            .trim()
+
+        val lastSpaceIndex = content.lastIndexOf(" ")
+
+        if (lastSpaceIndex <= 0 || lastSpaceIndex >= content.length - 1) {
+            return AuraCommand.Unsupported
+        }
+
+        val displayName = content
+            .substring(0, lastSpaceIndex)
+            .trim()
+
+        val rawPhoneNumber = content
+            .substring(lastSpaceIndex + 1)
+            .trim()
+
+        val phoneNumber = normalizePhoneNumber(rawPhoneNumber)
+
+        if (displayName.isBlank() || phoneNumber == null) {
+            return AuraCommand.Unsupported
+        }
+
+        return AuraCommand.AddContact(
+            displayName = displayName,
+            phoneNumber = phoneNumber
+        )
+    }
+
+    private fun parseManageAppCommand(
+        command: String
+    ): AuraCommand {
+        val appAlias = command
+            .replaceFirst(
+                Regex(
+                    "^(close|manage|stop|force stop|app info|open settings for)\\s+"
+                ),
+                ""
+            )
+            .replaceFirst(
+                Regex("^the\\s+"),
+                ""
+            )
+            .replaceFirst(
+                Regex("^my\\s+"),
+                ""
+            )
+            .replace(Regex("\\s+app$"), "")
+            .trim()
+
+        if (appAlias.isBlank()) {
+            return AuraCommand.Unsupported
+        }
+
+        return AuraCommand.ManageApp(appAlias)
+    }
+
+    private fun parseOpenAppCommand(
+        command: String
+    ): AuraCommand {
+        val appAlias = command
+            .replaceFirst(
+                Regex("^(open|launch|start|run)\\s+"),
+                ""
+            )
+            .replaceFirst(
+                Regex("^the\\s+"),
+                ""
+            )
+            .replaceFirst(
+                Regex("^my\\s+"),
+                ""
+            )
+            .replace(Regex("\\s+app$"), "")
+            .trim()
+
+        if (appAlias.isBlank()) {
+            return AuraCommand.Unsupported
+        }
+
+        return AuraCommand.OpenApp(appAlias)
+    }
+
+    private fun parseAlarmCommand(
+        command: String
+    ): AuraCommand {
+        val normalizedAlarmCommand = command
+            .replaceFirst(
+                Regex("^wake me up\\s*(?:at|for)?\\s*"),
+                "set alarm for "
+            )
+            .replaceFirst(
+                Regex("^wake me\\s*(?:at|for)?\\s*"),
+                "set alarm for "
+            )
+            .replaceFirst(
+                Regex("^create an alarm\\s*(?:at|for)?\\s*"),
+                "set alarm for "
+            )
+            .replaceFirst(
+                Regex("^create alarm\\s*(?:at|for)?\\s*"),
+                "set alarm for "
+            )
+            .replaceFirst(
+                Regex("^set an alarm\\s*(?:at|for)?\\s*"),
+                "set alarm for "
+            )
+            .replaceFirst(
+                Regex("^set alarm\\s*(?:at|for)?\\s*"),
+                "set alarm for "
+            )
+            .replace(Regex("\\s+"), " ")
+            .trim()
+
+        val time = AlarmTime.parse(normalizedAlarmCommand)
+
+        return if (time != null) {
+            AuraCommand.SetAlarm(time)
+        } else {
+            AuraCommand.Unsupported
+        }
+    }
+
+    private fun parseCallCommand(
+        command: String
+    ): AuraCommand {
+        val target = command
+            .replaceFirst(Regex("^call\\s+"), "")
+            .replaceFirst(Regex("^my\\s+"), "")
+            .replaceFirst(Regex("^the\\s+"), "")
+            .replaceFirst(Regex("^number\\s+"), "")
+            .trim()
+
+        if (target.isBlank()) {
+            return AuraCommand.Unsupported
+        }
+
+        val phoneNumber = normalizePhoneNumber(target)
+
+        return if (phoneNumber != null) {
+            AuraCommand.CallNumber(phoneNumber)
+        } else {
+            AuraCommand.CallContact(target)
+        }
+    }
+
+    private fun parseDialCommand(
+        command: String
+    ): AuraCommand {
+        val rawNumber = command
+            .replaceFirst(
+                Regex("^(dial|phone)\\s+"),
+                ""
+            )
+            .replaceFirst(
+                Regex("^the\\s+"),
+                ""
+            )
+            .replaceFirst(
+                Regex("^number\\s+"),
+                ""
+            )
+            .trim()
+
+        val phoneNumber = normalizePhoneNumber(rawNumber)
+
+        if (phoneNumber != null) {
+            return AuraCommand.CallNumber(phoneNumber)
+        }
+
+        return AuraCommand.Unsupported
+    }
+
     private fun parseMessageCommand(
         command: String
     ): AuraCommand {
         val content = command
             .replaceFirst(
-                Regex("^(text|message|sms)\\s+"),
+                Regex(
+                    "^(text|message|sms)\\s+(?:my\\s+)?"
+                ),
+                ""
+            )
+            .replaceFirst(
+                Regex(
+                    "^send\\s+(?:an?\\s+)?(?:sms|text|message)\\s+to\\s+"
+                ),
+                ""
+            )
+            .replaceFirst(
+                Regex("^to\\s+"),
                 ""
             )
             .trim()
@@ -192,6 +440,15 @@ class CommandRouter {
             "+$digits"
         } else {
             digits
+        }
+    }
+
+    private fun startsWithAny(
+        value: String,
+        vararg prefixes: String
+    ): Boolean {
+        return prefixes.any { prefix ->
+            value.startsWith(prefix)
         }
     }
 }
