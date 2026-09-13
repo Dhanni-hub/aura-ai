@@ -1,0 +1,24 @@
+package com.auraai.app.assistant
+
+sealed interface VoiceDialogueState {
+
+    data object None : VoiceDialogueState
+
+    data class AwaitingAlarmConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
+
+    data class AwaitingCallConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
+
+    data class AwaitingContactChoice(
+        val prompt: String,
+        val choiceCount: Int
+    ) : VoiceDialogueState
+
+    data class AwaitingAppChoice(
+        val prompt: String,
+        val choiceCount: Int
+    ) : VoiceDialogueState
+}

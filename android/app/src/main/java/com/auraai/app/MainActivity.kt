@@ -7,6 +7,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.auraai.app.assistant.AssistantUiState
+import com.auraai.app.assistant.VoiceDialogueInterpreter
+import com.auraai.app.assistant.VoiceDialogueResponse
+import com.auraai.app.assistant.VoiceDialogueState
 import com.auraai.app.commands.AlarmTime
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
@@ -29,6 +32,7 @@ class MainActivity : AppCompatActivity() {
 
     private val commandRouter = CommandRouter()
     private val voiceCommandNormalizer = VoiceCommandNormalizer()
+    private val voiceDialogueInterpreter = VoiceDialogueInterpreter()
 
     private lateinit var auraScreen: AuraScreen
     private lateinit var flashlightTool: FlashlightTool
@@ -44,6 +48,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingPhoneNumber: String? = null
     private var pendingContactName: String? = null
     private var pendingContactDisplayName: String? = null
+    private var pendingContactChoices: List<ContactMatch> = emptyList()
+    private var pendingAppChoices: List<LaunchableApp> = emptyList()
+    private var voiceDialogueState: VoiceDialogueState =
+        VoiceDialogueState.None
 
     private val cameraPermissionLauncher =
         registerForActivityResult(
@@ -218,15 +226,7 @@ class MainActivity : AppCompatActivity() {
             },
             onTranscriptReceived = { transcript ->
                 runOnUiThread {
-                    val normalizedCommand = voiceCommandNormalizer.normalize(
-                        transcript
-                    )
-
-                    auraScreen.showRecognizedCommand(
-                        normalizedCommand
-                    )
-
-                    handleTypedCommand(normalizedCommand)
+                    handleVoiceTranscript(transcript)
                 }
             },
             onError = { message ->
@@ -269,6 +269,219 @@ class MainActivity : AppCompatActivity() {
         voiceInputTool.startListening()
     }
 
+    private fun handleVoiceTranscript(transcript: String) {
+        val normalizedCommand = voiceCommandNormalizer.normalize(
+            transcript
+        )
+
+        auraScreen.showRecognizedCommand(normalizedCommand)
+
+        if (voiceDialogueState != VoiceDialogueState.None) {
+            handleVoiceDialogueResponse(normalizedCommand)
+        } else {
+            handleTypedCommand(normalizedCommand)
+        }
+    }
+
+    private fun handleVoiceDialogueResponse(transcript: String) {
+        when (
+            val response = voiceDialogueInterpreter.interpret(transcript)
+        ) {
+            VoiceDialogueResponse.Yes -> {
+                when (voiceDialogueState) {
+                    is VoiceDialogueState.AwaitingAlarmConfirmation -> {
+                        confirmPendingAlarm()
+                    }
+
+                    is VoiceDialogueState.AwaitingCallConfirmation -> {
+                        confirmPendingCall()
+                    }
+
+                    is VoiceDialogueState.AwaitingContactChoice,
+                    is VoiceDialogueState.AwaitingAppChoice,
+                    VoiceDialogueState.None -> {
+                        repeatDialoguePrompt(
+                            "Say first, second, third, fourth, or fifth."
+                        )
+                    }
+                }
+            }
+
+            VoiceDialogueResponse.No,
+            VoiceDialogueResponse.Cancel -> {
+                cancelCurrentDialogue()
+            }
+
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+            }
+
+            is VoiceDialogueResponse.Choice -> {
+                handleVoiceChoice(response.index)
+            }
+
+            VoiceDialogueResponse.Unknown -> {
+                handleUnknownDialogueResponse()
+            }
+        }
+    }
+
+    private fun handleVoiceChoice(choiceIndex: Int) {
+        when (val state = voiceDialogueState) {
+            is VoiceDialogueState.AwaitingContactChoice -> {
+                val selectedContact = pendingContactChoices
+                    .getOrNull(choiceIndex)
+
+                if (selectedContact == null) {
+                    repeatDialoguePrompt(
+                        "That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}."
+                    )
+                    return
+                }
+
+                auraScreen.hideContactChoices()
+                pendingContactChoices = emptyList()
+                voiceDialogueState = VoiceDialogueState.None
+                selectContactForCall(selectedContact)
+            }
+
+            is VoiceDialogueState.AwaitingAppChoice -> {
+                val selectedApp = pendingAppChoices
+                    .getOrNull(choiceIndex)
+
+                if (selectedApp == null) {
+                    repeatDialoguePrompt(
+                        "That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}."
+                    )
+                    return
+                }
+
+                auraScreen.hideAppChoices()
+                pendingAppChoices = emptyList()
+                voiceDialogueState = VoiceDialogueState.None
+                openSelectedLaunchableApp(selectedApp)
+            }
+
+            is VoiceDialogueState.AwaitingAlarmConfirmation,
+            is VoiceDialogueState.AwaitingCallConfirmation,
+            VoiceDialogueState.None -> {
+                repeatDialoguePrompt(
+                    "Please say yes, no, cancel, or repeat."
+                )
+            }
+        }
+    }
+
+    private fun handleUnknownDialogueResponse() {
+        when (voiceDialogueState) {
+            is VoiceDialogueState.AwaitingContactChoice,
+            is VoiceDialogueState.AwaitingAppChoice -> {
+                repeatDialoguePrompt(
+                    "Please say first, second, third, fourth, fifth, cancel, or repeat."
+                )
+            }
+
+            is VoiceDialogueState.AwaitingAlarmConfirmation,
+            is VoiceDialogueState.AwaitingCallConfirmation -> {
+                repeatDialoguePrompt(
+                    "Please say yes, no, cancel, or repeat."
+                )
+            }
+
+            VoiceDialogueState.None -> Unit
+        }
+    }
+
+    private fun repeatDialoguePrompt(
+        prefix: String? = null
+    ) {
+        val prompt = when (val state = voiceDialogueState) {
+            is VoiceDialogueState.AwaitingAlarmConfirmation -> {
+                state.prompt
+            }
+
+            is VoiceDialogueState.AwaitingCallConfirmation -> {
+                state.prompt
+            }
+
+            is VoiceDialogueState.AwaitingContactChoice -> {
+                state.prompt
+            }
+
+            is VoiceDialogueState.AwaitingAppChoice -> {
+                state.prompt
+            }
+
+            VoiceDialogueState.None -> {
+                "There is nothing to repeat."
+            }
+        }
+
+        val message = if (prefix.isNullOrBlank()) {
+            prompt
+        } else {
+            "$prefix $prompt"
+        }
+
+        renderState(
+            AssistantUiState.Processing(message)
+        )
+    }
+
+    private fun cancelCurrentDialogue() {
+        when (voiceDialogueState) {
+            is VoiceDialogueState.AwaitingAlarmConfirmation -> {
+                cancelPendingAlarm()
+            }
+
+            is VoiceDialogueState.AwaitingCallConfirmation -> {
+                cancelPendingCall()
+            }
+
+            is VoiceDialogueState.AwaitingContactChoice -> {
+                pendingContactChoices = emptyList()
+                auraScreen.hideContactChoices()
+                clearVoiceDialogue()
+                renderState(
+                    AssistantUiState.Success(
+                        "Contact selection cancelled."
+                    )
+                )
+            }
+
+            is VoiceDialogueState.AwaitingAppChoice -> {
+                pendingAppChoices = emptyList()
+                auraScreen.hideAppChoices()
+                clearVoiceDialogue()
+                renderState(
+                    AssistantUiState.Success(
+                        "App selection cancelled."
+                    )
+                )
+            }
+
+            VoiceDialogueState.None -> {
+                renderState(
+                    AssistantUiState.Idle
+                )
+            }
+        }
+    }
+
+    private fun clearVoiceDialogue() {
+        voiceDialogueState = VoiceDialogueState.None
+    }
+
+    private fun choiceWord(choiceCount: Int): String {
+        return when (choiceCount) {
+            1 -> "first"
+            2 -> "second"
+            3 -> "third"
+            4 -> "fourth"
+            else -> "fifth"
+        }
+    }
+
     private fun toggleVoice() {
         val newMutedState = !speechTool.isMuted()
 
@@ -294,6 +507,9 @@ class MainActivity : AppCompatActivity() {
     private fun handleTypedCommand(input: String) {
         auraScreen.hideAppChoices()
         auraScreen.hideContactChoices()
+        pendingAppChoices = emptyList()
+        pendingContactChoices = emptyList()
+        clearVoiceDialogue()
 
         when (val command = commandRouter.route(input)) {
             AuraCommand.TurnFlashlightOn -> {
@@ -423,13 +639,30 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val prompt = buildContactChoicePrompt(matches)
+
+        pendingContactChoices = matches
+        voiceDialogueState =
+            VoiceDialogueState.AwaitingContactChoice(
+                prompt = prompt,
+                choiceCount = matches.size
+            )
+
         auraScreen.showContactChoices(matches)
 
         renderState(
-            AssistantUiState.Processing(
-                "I found ${matches.size} contacts matching $contactName. Choose one to call."
-            )
+            AssistantUiState.Processing(prompt)
         )
+    }
+
+    private fun buildContactChoicePrompt(
+        matches: List<ContactMatch>
+    ): String {
+        val choices = matches.mapIndexed { index, match ->
+            "${choiceWord(index + 1)}, ${match.displayName}"
+        }.joinToString(". ")
+
+        return "I found ${matches.size} contacts. $choices. Say first through ${choiceWord(matches.size)}, cancel, or repeat."
     }
 
     private fun selectContactForCall(match: ContactMatch) {
@@ -452,14 +685,19 @@ class MainActivity : AppCompatActivity() {
             phoneNumber
         }
 
+        val prompt = "Call $targetDescription now? Say yes or no."
+
+        voiceDialogueState =
+            VoiceDialogueState.AwaitingCallConfirmation(
+                prompt = prompt
+            )
+
         auraScreen.showCallConfirmation(
             "Call $targetDescription now?"
         )
 
         renderState(
-            AssistantUiState.Processing(
-                "Call $targetDescription now?"
-            )
+            AssistantUiState.Processing(prompt)
         )
     }
 
@@ -467,6 +705,7 @@ class MainActivity : AppCompatActivity() {
         val phoneNumber = pendingPhoneNumber
 
         if (phoneNumber == null) {
+            clearVoiceDialogue()
             renderState(
                 AssistantUiState.Error(
                     "There is no pending call to confirm."
@@ -493,6 +732,7 @@ class MainActivity : AppCompatActivity() {
         val phoneNumber = pendingPhoneNumber
 
         if (phoneNumber == null) {
+            clearVoiceDialogue()
             renderState(
                 AssistantUiState.Error(
                     "There is no pending call to place."
@@ -504,6 +744,7 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideCallConfirmation()
         pendingPhoneNumber = null
         pendingContactDisplayName = null
+        clearVoiceDialogue()
 
         when (val result = callTool.placeCall(phoneNumber)) {
             is ToolResult.Success -> {
@@ -524,6 +765,7 @@ class MainActivity : AppCompatActivity() {
         pendingPhoneNumber = null
         pendingContactDisplayName = null
         auraScreen.hideCallConfirmation()
+        clearVoiceDialogue()
         renderState(AssistantUiState.Idle)
     }
 
@@ -589,13 +831,30 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
+        val prompt = buildAppChoicePrompt(matches)
+
+        pendingAppChoices = matches
+        voiceDialogueState =
+            VoiceDialogueState.AwaitingAppChoice(
+                prompt = prompt,
+                choiceCount = matches.size
+            )
+
         auraScreen.showAppChoices(matches)
 
         renderState(
-            AssistantUiState.Processing(
-                "I found ${matches.size} apps matching $appQuery. Choose one to open."
-            )
+            AssistantUiState.Processing(prompt)
         )
+    }
+
+    private fun buildAppChoicePrompt(
+        matches: List<LaunchableApp>
+    ): String {
+        val choices = matches.mapIndexed { index, app ->
+            "${choiceWord(index + 1)}, ${app.label}"
+        }.joinToString(". ")
+
+        return "I found ${matches.size} apps. $choices. Say first through ${choiceWord(matches.size)}, cancel, or repeat."
     }
 
     private fun openSelectedLaunchableApp(app: LaunchableApp) {
@@ -631,14 +890,19 @@ class MainActivity : AppCompatActivity() {
     private fun requestAlarmConfirmation(time: AlarmTime) {
         pendingAlarmTime = time
 
+        val prompt = "Set an alarm for ${formatAlarmTime(time)}? Say yes or no."
+
+        voiceDialogueState =
+            VoiceDialogueState.AwaitingAlarmConfirmation(
+                prompt = prompt
+            )
+
         auraScreen.showAlarmConfirmation(
             "Set an alarm for ${formatAlarmTime(time)}?"
         )
 
         renderState(
-            AssistantUiState.Processing(
-                "Set an alarm for ${formatAlarmTime(time)}?"
-            )
+            AssistantUiState.Processing(prompt)
         )
     }
 
@@ -646,6 +910,7 @@ class MainActivity : AppCompatActivity() {
         val time = pendingAlarmTime
 
         if (time == null) {
+            clearVoiceDialogue()
             renderState(
                 AssistantUiState.Error(
                     "There is no pending alarm to confirm."
@@ -656,6 +921,7 @@ class MainActivity : AppCompatActivity() {
 
         auraScreen.hideAlarmConfirmation()
         pendingAlarmTime = null
+        clearVoiceDialogue()
 
         when (
             val result = alarmTool.setAlarm(
@@ -680,6 +946,7 @@ class MainActivity : AppCompatActivity() {
     private fun cancelPendingAlarm() {
         pendingAlarmTime = null
         auraScreen.hideAlarmConfirmation()
+        clearVoiceDialogue()
         renderState(AssistantUiState.Idle)
     }
 
