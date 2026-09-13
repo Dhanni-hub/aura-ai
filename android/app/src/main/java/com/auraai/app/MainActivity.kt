@@ -16,6 +16,9 @@ import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
 import com.auraai.app.tools.apps.LaunchableApp
 import com.auraai.app.tools.apps.SupportedApps
+import com.auraai.app.tools.calls.CallTool
+import com.auraai.app.tools.contacts.ContactLookupTool
+import com.auraai.app.tools.contacts.ContactMatch
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
@@ -31,11 +34,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var flashlightTool: FlashlightTool
     private lateinit var appLaunchTool: AppLaunchTool
     private lateinit var alarmTool: AlarmTool
+    private lateinit var callTool: CallTool
+    private lateinit var contactLookupTool: ContactLookupTool
     private lateinit var speechTool: SpeechTool
     private lateinit var voiceInputTool: VoiceInputTool
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
+    private var pendingPhoneNumber: String? = null
+    private var pendingContactName: String? = null
+    private var pendingContactDisplayName: String? = null
 
     private val cameraPermissionLauncher =
         registerForActivityResult(
@@ -70,6 +78,40 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val contactsPermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            val contactName = pendingContactName
+            pendingContactName = null
+
+            if (granted && contactName != null) {
+                findContactToCall(contactName)
+            } else {
+                renderState(
+                    AssistantUiState.Error(
+                        "Contacts permission was denied. Aura needs it to find a contact by name."
+                    )
+                )
+            }
+        }
+
+    private val phonePermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission()
+        ) { granted ->
+            if (granted) {
+                placeConfirmedCall()
+            } else {
+                cancelPendingCall()
+                renderState(
+                    AssistantUiState.Error(
+                        "Phone-call permission was denied. Aura cannot place calls directly."
+                    )
+                )
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -90,6 +132,12 @@ class MainActivity : AppCompatActivity() {
             onCancelAlarm = {
                 cancelPendingAlarm()
             },
+            onConfirmCall = {
+                confirmPendingCall()
+            },
+            onCancelCall = {
+                cancelPendingCall()
+            },
             onToggleVoice = {
                 toggleVoice()
             },
@@ -98,6 +146,9 @@ class MainActivity : AppCompatActivity() {
             },
             onAppSelected = { app ->
                 openSelectedLaunchableApp(app)
+            },
+            onContactSelected = { match ->
+                selectContactForCall(match)
             }
         )
 
@@ -125,6 +176,8 @@ class MainActivity : AppCompatActivity() {
 
         appLaunchTool = AppLaunchTool(this)
         alarmTool = AlarmTool(this)
+        callTool = CallTool(this)
+        contactLookupTool = ContactLookupTool(this)
 
         speechTool = SpeechTool(
             context = this,
@@ -240,6 +293,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleTypedCommand(input: String) {
         auraScreen.hideAppChoices()
+        auraScreen.hideContactChoices()
 
         when (val command = commandRouter.route(input)) {
             AuraCommand.TurnFlashlightOn -> {
@@ -260,6 +314,19 @@ class MainActivity : AppCompatActivity() {
             is AuraCommand.SetAlarm -> {
                 auraScreen.clearCommandInput()
                 requestAlarmConfirmation(command.time)
+            }
+
+            is AuraCommand.CallNumber -> {
+                auraScreen.clearCommandInput()
+                requestCallConfirmation(
+                    phoneNumber = command.phoneNumber,
+                    contactName = null
+                )
+            }
+
+            is AuraCommand.CallContact -> {
+                auraScreen.clearCommandInput()
+                requestContactLookup(command.contactName)
             }
 
             AuraCommand.Empty -> {
@@ -301,9 +368,170 @@ class MainActivity : AppCompatActivity() {
 
         renderState(
             AssistantUiState.Error(
-                "I do not support that command yet. Try “open WhatsApp”, flashlight commands, or “set alarm for 7 AM.”"
+                "I do not support that command yet. Try “open WhatsApp”, “call John”, “call 08012345678”, flashlight commands, or “set alarm for 7 AM.”"
             )
         )
+    }
+
+    private fun requestContactLookup(contactName: String) {
+        val permissionGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (permissionGranted) {
+            findContactToCall(contactName)
+        } else {
+            pendingContactName = contactName
+
+            contactsPermissionLauncher.launch(
+                Manifest.permission.READ_CONTACTS
+            )
+        }
+    }
+
+    private fun findContactToCall(contactName: String) {
+        renderState(
+            AssistantUiState.Processing(
+                "Looking for $contactName in your contacts..."
+            )
+        )
+
+        val matches = contactLookupTool.findPhoneContacts(contactName)
+
+        if (matches.isEmpty()) {
+            renderState(
+                AssistantUiState.Error(
+                    "I could not find a phone contact named $contactName."
+                )
+            )
+            return
+        }
+
+        val exactMatch = matches.firstOrNull { match ->
+            normalizeContactName(match.displayName) ==
+                normalizeContactName(contactName)
+        }
+
+        if (exactMatch != null && matches.size == 1) {
+            selectContactForCall(exactMatch)
+            return
+        }
+
+        if (matches.size == 1) {
+            selectContactForCall(matches.first())
+            return
+        }
+
+        auraScreen.showContactChoices(matches)
+
+        renderState(
+            AssistantUiState.Processing(
+                "I found ${matches.size} contacts matching $contactName. Choose one to call."
+            )
+        )
+    }
+
+    private fun selectContactForCall(match: ContactMatch) {
+        requestCallConfirmation(
+            phoneNumber = match.phoneNumber,
+            contactName = match.displayName
+        )
+    }
+
+    private fun requestCallConfirmation(
+        phoneNumber: String,
+        contactName: String?
+    ) {
+        pendingPhoneNumber = phoneNumber
+        pendingContactDisplayName = contactName
+
+        val targetDescription = if (contactName != null) {
+            "$contactName at $phoneNumber"
+        } else {
+            phoneNumber
+        }
+
+        auraScreen.showCallConfirmation(
+            "Call $targetDescription now?"
+        )
+
+        renderState(
+            AssistantUiState.Processing(
+                "Call $targetDescription now?"
+            )
+        )
+    }
+
+    private fun confirmPendingCall() {
+        val phoneNumber = pendingPhoneNumber
+
+        if (phoneNumber == null) {
+            renderState(
+                AssistantUiState.Error(
+                    "There is no pending call to confirm."
+                )
+            )
+            return
+        }
+
+        val permissionGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (permissionGranted) {
+            placeConfirmedCall()
+        } else {
+            phonePermissionLauncher.launch(
+                Manifest.permission.CALL_PHONE
+            )
+        }
+    }
+
+    private fun placeConfirmedCall() {
+        val phoneNumber = pendingPhoneNumber
+
+        if (phoneNumber == null) {
+            renderState(
+                AssistantUiState.Error(
+                    "There is no pending call to place."
+                )
+            )
+            return
+        }
+
+        auraScreen.hideCallConfirmation()
+        pendingPhoneNumber = null
+        pendingContactDisplayName = null
+
+        when (val result = callTool.placeCall(phoneNumber)) {
+            is ToolResult.Success -> {
+                renderState(
+                    AssistantUiState.Success(result.message)
+                )
+            }
+
+            is ToolResult.Failure -> {
+                renderState(
+                    AssistantUiState.Error(result.message)
+                )
+            }
+        }
+    }
+
+    private fun cancelPendingCall() {
+        pendingPhoneNumber = null
+        pendingContactDisplayName = null
+        auraScreen.hideCallConfirmation()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun normalizeContactName(name: String): String {
+        return name
+            .lowercase(Locale.US)
+            .replace(Regex("\\s+"), " ")
+            .trim()
     }
 
     private fun runOpenAppCommand(appAlias: String) {

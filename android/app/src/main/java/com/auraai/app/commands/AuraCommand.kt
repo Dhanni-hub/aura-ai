@@ -1,7 +1,9 @@
 package com.auraai.app.commands
 
 sealed interface AuraCommand {
+
     data object TurnFlashlightOn : AuraCommand
+
     data object TurnFlashlightOff : AuraCommand
 
     data class OpenApp(
@@ -12,9 +14,15 @@ sealed interface AuraCommand {
         val time: AlarmTime
     ) : AuraCommand
 
+    data class CallNumber(
+        val phoneNumber: String
+    ) : AuraCommand
+
+    data class CallContact(
+        val contactName: String
+    ) : AuraCommand
+
     data object Empty : AuraCommand
 
-    data class Unsupported(
-        val originalText: String
-    ) : AuraCommand
+    data object Unsupported : AuraCommand
 }

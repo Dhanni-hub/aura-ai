@@ -5,116 +5,118 @@ import java.util.Locale
 class CommandRouter {
 
     fun route(input: String): AuraCommand {
-        val normalized = input
+        val command = input
+            .lowercase(Locale.US)
             .trim()
-            .lowercase(Locale.ROOT)
             .replace(Regex("\\s+"), " ")
 
-        return when (normalized) {
-            "turn on flashlight",
-            "flashlight on",
-            "torch on",
-            "turn on torch" -> {
+        if (command.isBlank()) {
+            return AuraCommand.Empty
+        }
+
+        return when {
+            command in setOf(
+                "turn on flashlight",
+                "flashlight on",
+                "turn flashlight on"
+            ) -> {
                 AuraCommand.TurnFlashlightOn
             }
 
-            "turn off flashlight",
-            "flashlight off",
-            "torch off",
-            "turn off torch" -> {
+            command in setOf(
+                "turn off flashlight",
+                "flashlight off",
+                "turn flashlight off"
+            ) -> {
                 AuraCommand.TurnFlashlightOff
             }
 
-            "" -> {
-                AuraCommand.Empty
+            command.startsWith("open ") -> {
+                val appAlias = command
+                    .removePrefix("open ")
+                    .trim()
+
+                if (appAlias.isBlank()) {
+                    AuraCommand.Unsupported
+                } else {
+                    AuraCommand.OpenApp(appAlias)
+                }
+            }
+
+            command.startsWith("set alarm") ||
+                command.startsWith("set an alarm") -> {
+                val time = AlarmTime.parse(command)
+
+                if (time != null) {
+                    AuraCommand.SetAlarm(time)
+                } else {
+                    AuraCommand.Unsupported
+                }
+            }
+
+            command.startsWith("call ") -> {
+                val target = command
+                    .removePrefix("call ")
+                    .trim()
+
+                if (target.isBlank()) {
+                    AuraCommand.Unsupported
+                } else {
+                    val phoneNumber = normalizePhoneNumber(target)
+
+                    if (phoneNumber != null) {
+                        AuraCommand.CallNumber(phoneNumber)
+                    } else {
+                        AuraCommand.CallContact(target)
+                    }
+                }
+            }
+
+            command.startsWith("dial ") ||
+                command.startsWith("phone ") -> {
+                val rawNumber = command
+                    .replaceFirst(
+                        Regex("^(dial|phone)\\s+"),
+                        ""
+                    )
+                    .trim()
+
+                val phoneNumber = normalizePhoneNumber(rawNumber)
+
+                if (phoneNumber != null) {
+                    AuraCommand.CallNumber(phoneNumber)
+                } else {
+                    AuraCommand.Unsupported
+                }
             }
 
             else -> {
-                parseAlarmCommand(normalized)
-                    ?: parseOpenAppCommand(normalized, input)
-                    ?: AuraCommand.Unsupported(input)
+                AuraCommand.Unsupported
             }
         }
     }
 
-    private fun parseAlarmCommand(
-        normalized: String
-    ): AuraCommand? {
-        val prefixes = listOf(
-            "set alarm for ",
-            "set an alarm for "
-        )
+    private fun normalizePhoneNumber(rawNumber: String): String? {
+        val trimmed = rawNumber.trim()
 
-        val prefix = prefixes.firstOrNull { value ->
-            normalized.startsWith(value)
-        } ?: return null
-
-        val timeText = normalized.removePrefix(prefix).trim()
-
-        val alarmTime = parseTime(timeText) ?: return null
-
-        return AuraCommand.SetAlarm(alarmTime)
-    }
-
-    private fun parseTime(text: String): AlarmTime? {
-        val match = Regex(
-            """^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$"""
-        ).matchEntire(text) ?: return null
-
-        val enteredHour = match.groupValues[1].toIntOrNull() ?: return null
-        val enteredMinute = match.groupValues[2]
-            .ifBlank { "0" }
-            .toIntOrNull() ?: return null
-
-        val suffix = match.groupValues[3]
-
-        if (enteredMinute !in 0..59) {
+        if (trimmed.isBlank()) {
             return null
         }
 
-        val hour24 = when (suffix) {
-            "am" -> {
-                if (enteredHour !in 1..12) return null
-                if (enteredHour == 12) 0 else enteredHour
-            }
+        val hasLeadingPlus = trimmed.startsWith("+")
 
-            "pm" -> {
-                if (enteredHour !in 1..12) return null
-                if (enteredHour == 12) 12 else enteredHour + 12
-            }
-
-            else -> {
-                if (enteredHour !in 0..23) return null
-                enteredHour
-            }
+        val digits = trimmed.filter { character ->
+            character.isDigit()
         }
 
-        return AlarmTime(
-            hour = hour24,
-            minute = enteredMinute
-        )
-    }
+        if (digits.length !in 7..15) {
+            return null
+        }
 
-    private fun parseOpenAppCommand(
-        normalized: String,
-        originalInput: String
-    ): AuraCommand? {
-        val prefixes = listOf(
-            "open ",
-            "launch ",
-            "start "
-        )
-
-        val prefix = prefixes.firstOrNull { value ->
-            normalized.startsWith(value)
-        } ?: return null
-
-        val appAlias = normalized.removePrefix(prefix).trim()
-
-        return if (appAlias.isNotEmpty()) {
-            AuraCommand.OpenApp(appAlias)
+        return if (hasLeadingPlus) {
+            "+$digits"
         } else {
-            AuraCommand.Unsupported(originalInput)
+            digits
         }
     }
 }
