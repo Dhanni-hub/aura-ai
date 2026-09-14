@@ -4,6 +4,8 @@ import java.util.Locale
 
 class CommandRouter {
 
+    private val reminderParser = ReminderParser()
+
     fun route(input: String): AuraCommand {
         val command = normalizeInput(input)
 
@@ -40,6 +42,17 @@ class CommandRouter {
                 "save new contact "
             ) -> {
                 parseAddContactCommand(command)
+            }
+
+            startsWithAny(
+                command,
+                "remind me to ",
+                "create reminder to ",
+                "create a reminder to ",
+                "set reminder to ",
+                "set a reminder to "
+            ) -> {
+                parseReminderCommand(command)
             }
 
             startsWithAny(
@@ -114,6 +127,21 @@ class CommandRouter {
             else -> {
                 AuraCommand.Unsupported
             }
+        }
+    }
+
+    private fun parseReminderCommand(
+        command: String
+    ): AuraCommand {
+        return try {
+            val request = reminderParser.parse(command)
+            if (request != null) {
+                AuraCommand.CreateReminder(request)
+            } else {
+                AuraCommand.Unsupported
+            }
+        } catch (e: Exception) {
+            AuraCommand.Unsupported
         }
     }
 

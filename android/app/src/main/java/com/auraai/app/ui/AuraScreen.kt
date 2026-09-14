@@ -28,6 +28,8 @@ class AuraScreen(
     onCancelMessage: () -> Unit,
     onConfirmAddContact: () -> Unit,
     onCancelAddContact: () -> Unit,
+    onConfirmReminder: () -> Unit,
+    onCancelReminder: () -> Unit,
     onToggleVoice: () -> Unit,
     onStartVoiceInput: () -> Unit,
     private val onAppSelected: (LaunchableApp) -> Unit,
@@ -159,6 +161,29 @@ class AuraScreen(
         visibility = View.GONE
         setOnClickListener {
             onCancelAddContact()
+        }
+    }
+
+    private val reminderConfirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val confirmReminderButton = Button(context).apply {
+        text = "Create Reminder"
+        visibility = View.GONE
+        setOnClickListener {
+            onConfirmReminder()
+        }
+    }
+
+    private val cancelReminderButton = Button(context).apply {
+        text = "Cancel Reminder"
+        visibility = View.GONE
+        setOnClickListener {
+            onCancelReminder()
         }
     }
 
@@ -499,6 +524,32 @@ class AuraScreen(
         )
 
         addView(
+            reminderConfirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmReminderButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelReminderButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
+
+        addView(
             onButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -718,6 +769,23 @@ class AuraScreen(
         addContactConfirmationText.visibility = View.GONE
         confirmAddContactButton.visibility = View.GONE
         cancelAddContactButton.visibility = View.GONE
+    }
+
+    fun showReminderConfirmation(message: String) {
+        reminderConfirmationText.text = message
+        reminderConfirmationText.visibility = View.VISIBLE
+        confirmReminderButton.visibility = View.VISIBLE
+        cancelReminderButton.visibility = View.VISIBLE
+
+        rootView.post {
+            rootView.smoothScrollTo(0, reminderConfirmationText.top)
+        }
+    }
+
+    fun hideReminderConfirmation() {
+        reminderConfirmationText.visibility = View.GONE
+        confirmReminderButton.visibility = View.GONE
+        cancelReminderButton.visibility = View.GONE
     }
 
     fun updateVoiceButton(isMuted: Boolean) {

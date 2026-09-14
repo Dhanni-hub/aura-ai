@@ -20,6 +20,10 @@ sealed interface AuraCommand {
         val time: AlarmTime
     ) : AuraCommand
 
+    data class CreateReminder(
+        val request: ReminderRequest
+    ) : AuraCommand
+
     data class CallNumber(
         val phoneNumber: String
     ) : AuraCommand

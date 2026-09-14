@@ -13,6 +13,7 @@ import com.auraai.app.assistant.VoiceDialogueState
 import com.auraai.app.commands.AlarmTime
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
+import com.auraai.app.commands.ReminderRequest
 import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.tools.ToolResult
 import com.auraai.app.tools.alarms.AlarmTool
@@ -26,6 +27,7 @@ import com.auraai.app.tools.contacts.ContactLookupTool
 import com.auraai.app.tools.contacts.ContactMatch
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.messages.SmsTool
+import com.auraai.app.tools.reminders.ReminderTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.ui.AuraScreen
@@ -46,11 +48,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contactLookupTool: ContactLookupTool
     private lateinit var contactEditorTool: ContactEditorTool
     private lateinit var smsTool: SmsTool
+    private lateinit var reminderTool: ReminderTool
     private lateinit var speechTool: SpeechTool
     private lateinit var voiceInputTool: VoiceInputTool
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
+    private var pendingReminderRequest: ReminderRequest? = null
     private var pendingPhoneNumber: String? = null
     private var pendingContactName: String? = null
     private var pendingContactDisplayName: String? = null
@@ -119,6 +123,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val calendarPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val request = pendingReminderRequest
+            pendingReminderRequest = null
+            if (granted && request != null) {
+                createConfirmedReminder(request)
+            } else {
+                clearVoiceDialogue()
+                auraScreen.hideReminderConfirmation()
+                renderState(AssistantUiState.Error("Calendar permission was denied. Aura needs it to create reminders."))
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -137,6 +154,8 @@ class MainActivity : AppCompatActivity() {
             onCancelMessage = { cancelPendingMessage() },
             onConfirmAddContact = { confirmPendingAddContact() },
             onCancelAddContact = { cancelPendingAddContact() },
+            onConfirmReminder = { confirmPendingReminder() },
+            onCancelReminder = { cancelPendingReminder() },
             onToggleVoice = { toggleVoice() },
             onStartVoiceInput = { requestVoiceInput() },
             onAppSelected = { app -> handleSelectedApp(app) },
@@ -159,6 +178,7 @@ class MainActivity : AppCompatActivity() {
         contactLookupTool = ContactLookupTool(this)
         contactEditorTool = ContactEditorTool(this)
         smsTool = SmsTool(this)
+        reminderTool = ReminderTool(this)
 
         speechTool = SpeechTool(
             context = this,
@@ -268,6 +288,7 @@ class MainActivity : AppCompatActivity() {
                 is VoiceDialogueState.AwaitingAppManagementConfirmation -> confirmPendingAppManagement()
                 is VoiceDialogueState.AwaitingMessageConfirmation -> confirmPendingMessage()
                 is VoiceDialogueState.AwaitingAddContactConfirmation -> confirmPendingAddContact()
+                is VoiceDialogueState.AwaitingReminderConfirmation -> confirmPendingReminder()
                 else -> repeatDialoguePrompt("Say first, second, third, fourth, or fifth.")
             }
             VoiceDialogueResponse.No, VoiceDialogueResponse.Cancel -> cancelCurrentDialogue()
@@ -403,6 +424,7 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingMessageConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageContactChoice -> state.prompt
         is VoiceDialogueState.AwaitingAddContactConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingReminderConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageRecipient -> state.prompt
         is VoiceDialogueState.AwaitingMessageBody -> state.prompt
         VoiceDialogueState.None -> "There is nothing to repeat."
@@ -415,6 +437,7 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingAppManagementConfirmation -> cancelPendingAppManagement()
             is VoiceDialogueState.AwaitingMessageConfirmation -> cancelPendingMessage()
             is VoiceDialogueState.AwaitingAddContactConfirmation -> cancelPendingAddContact()
+            is VoiceDialogueState.AwaitingReminderConfirmation -> cancelPendingReminder()
             is VoiceDialogueState.AwaitingContactChoice -> {
                 pendingContactChoices = emptyList()
                 auraScreen.hideContactChoices()
@@ -470,6 +493,7 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideAppManagementConfirmation()
         auraScreen.hideMessageConfirmation()
         auraScreen.hideAddContactConfirmation()
+        auraScreen.hideReminderConfirmation()
         pendingAppChoices = emptyList()
         pendingContactChoices = emptyList()
         pendingMessageContactChoices = emptyList()
@@ -519,6 +543,10 @@ class MainActivity : AppCompatActivity() {
             is AuraCommand.AddContact -> {
                 auraScreen.clearCommandInput()
                 requestAddContactConfirmation(command.displayName, command.phoneNumber)
+            }
+            is AuraCommand.CreateReminder -> {
+                auraScreen.clearCommandInput()
+                requestReminderConfirmation(command.request)
             }
             AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
             is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
@@ -935,6 +963,70 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideAlarmConfirmation()
         clearVoiceDialogue()
         renderState(AssistantUiState.Idle)
+    }
+
+    private fun requestReminderConfirmation(request: ReminderRequest) {
+        pendingReminderRequest = request
+        val formattedDateTime = formatReminderDateTime(request.scheduledAt)
+        val prompt = "Create a reminder to ${request.title} on $formattedDateTime? Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingReminderConfirmation(prompt)
+        auraScreen.showReminderConfirmation("Create a reminder to ${request.title} on $formattedDateTime?")
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun confirmPendingReminder() {
+        val request = pendingReminderRequest ?: run {
+            clearVoiceDialogue()
+            renderState(AssistantUiState.Error("There is no pending reminder to confirm."))
+            return
+        }
+        auraScreen.hideReminderConfirmation()
+        pendingReminderRequest = null
+        clearVoiceDialogue()
+        
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            createConfirmedReminder(request)
+        } else {
+            pendingReminderRequest = request
+            calendarPermissionLauncher.launch(Manifest.permission.WRITE_CALENDAR)
+        }
+    }
+
+    private fun cancelPendingReminder() {
+        pendingReminderRequest = null
+        auraScreen.hideReminderConfirmation()
+        clearVoiceDialogue()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun createConfirmedReminder(request: ReminderRequest) {
+        when (val result = reminderTool.createReminder(request)) {
+            is ToolResult.Success -> {
+                val formattedDateTime = formatReminderDateTime(request.scheduledAt)
+                renderState(AssistantUiState.Success("Reminder created for ${request.title} on $formattedDateTime."))
+            }
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun formatReminderDateTime(dateTime: java.time.LocalDateTime): String {
+        val dayPart = when {
+            dateTime.toLocalDate() == java.time.LocalDate.now() -> "today"
+            dateTime.toLocalDate() == java.time.LocalDate.now().plusDays(1) -> "tomorrow"
+            else -> {
+                val dayOfWeek = dateTime.dayOfWeek.toString().lowercase().replaceFirstChar { it.uppercase() }
+                val month = dateTime.month.toString().lowercase().replaceFirstChar { it.uppercase() }
+                "$dayOfWeek, $month ${dateTime.dayOfMonth}"
+            }
+        }
+        val suffix = if (dateTime.hour < 12) "AM" else "PM"
+        val hour = when (dateTime.hour % 12) {
+            0 -> 12
+            else -> dateTime.hour % 12
+        }
+        val timePart = String.format("%d:%02d %s", hour, dateTime.minute, suffix)
+        return "$dayPart at $timePart"
     }
 
     private fun formatAlarmTime(time: AlarmTime): String {

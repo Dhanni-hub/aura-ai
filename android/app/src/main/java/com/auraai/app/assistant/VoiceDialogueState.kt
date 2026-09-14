@@ -47,4 +47,8 @@ sealed interface VoiceDialogueState {
         val prompt: String,
         val recipientName: String
     ) : VoiceDialogueState
+
+    data class AwaitingReminderConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
 }
