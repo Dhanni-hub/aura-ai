@@ -51,111 +51,71 @@ class MainActivity : AppCompatActivity() {
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
-
     private var pendingPhoneNumber: String? = null
     private var pendingContactName: String? = null
     private var pendingContactDisplayName: String? = null
     private var pendingContactChoices: List<ContactMatch> = emptyList()
-
     private var pendingAppChoices: List<LaunchableApp> = emptyList()
     private var pendingManagedApp: LaunchableApp? = null
-
     private var pendingMessagePhoneNumber: String? = null
     private var pendingMessageContactName: String? = null
     private var pendingMessageText: String? = null
-    private var pendingMessageContactChoices: List<ContactMatch> =
-        emptyList()
-
+    private var pendingMessageContactChoices: List<ContactMatch> = emptyList()
     private var pendingNewContactName: String? = null
     private var pendingNewContactPhoneNumber: String? = null
-
-    private var voiceDialogueState: VoiceDialogueState =
-        VoiceDialogueState.None
+    private var voiceDialogueState: VoiceDialogueState = VoiceDialogueState.None
+    private var shouldAutoListen = false
+    private var isDestroyedForAura = false
 
     private val cameraPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val requestedState = pendingTorchState
             pendingTorchState = null
-
             if (granted && requestedState != null) {
                 runFlashlightCommand(requestedState)
             } else {
-                renderState(
-                    AssistantUiState.Error(
-                        "Camera permission was denied. Aura needs it to control the flashlight."
-                    )
-                )
+                renderState(AssistantUiState.Error("Camera permission was denied. Aura needs it to control the flashlight."))
             }
         }
 
     private val microphonePermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
                 startVoiceInput()
             } else {
-                renderState(
-                    AssistantUiState.Error(
-                        "Microphone permission was denied. Tap to Talk needs it for voice commands."
-                    )
-                )
+                renderState(AssistantUiState.Error("Microphone permission was denied. Tap to Talk needs it for voice commands."))
             }
         }
 
     private val contactsPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val contactName = pendingContactName
             pendingContactName = null
-
             if (granted && contactName != null) {
                 findContactToCall(contactName)
             } else {
-                renderState(
-                    AssistantUiState.Error(
-                        "Contacts permission was denied. Aura needs it to find a contact by name."
-                    )
-                )
+                renderState(AssistantUiState.Error("Contacts permission was denied. Aura needs it to find a contact by name."))
             }
         }
 
     private val messageContactsPermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val contactName = pendingMessageContactName
-
             if (granted && contactName != null) {
                 findContactForMessage(contactName)
             } else {
                 clearPendingMessage()
-
-                renderState(
-                    AssistantUiState.Error(
-                        "Contacts permission was denied. Aura needs it to find a message recipient by name."
-                    )
-                )
+                renderState(AssistantUiState.Error("Contacts permission was denied. Aura needs it to find a message recipient by name."))
             }
         }
 
     private val phonePermissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
                 placeConfirmedCall()
             } else {
                 cancelPendingCall()
-
-                renderState(
-                    AssistantUiState.Error(
-                        "Phone-call permission was denied. Aura cannot place calls directly."
-                    )
-                )
+                renderState(AssistantUiState.Error("Phone-call permission was denied. Aura cannot place calls directly."))
             }
         }
 
@@ -164,81 +124,34 @@ class MainActivity : AppCompatActivity() {
 
         auraScreen = AuraScreen(
             context = this,
-            onTurnOnFlashlight = {
-                requestFlashlightChange(enabled = true)
-            },
-            onTurnOffFlashlight = {
-                requestFlashlightChange(enabled = false)
-            },
-            onRunTypedCommand = { input ->
-                handleTypedCommand(input)
-            },
-            onConfirmAlarm = {
-                confirmPendingAlarm()
-            },
-            onCancelAlarm = {
-                cancelPendingAlarm()
-            },
-            onConfirmCall = {
-                confirmPendingCall()
-            },
-            onCancelCall = {
-                cancelPendingCall()
-            },
-            onConfirmAppManagement = {
-                confirmPendingAppManagement()
-            },
-            onCancelAppManagement = {
-                cancelPendingAppManagement()
-            },
-            onConfirmMessage = {
-                confirmPendingMessage()
-            },
-            onCancelMessage = {
-                cancelPendingMessage()
-            },
-            onConfirmAddContact = {
-                confirmPendingAddContact()
-            },
-            onCancelAddContact = {
-                cancelPendingAddContact()
-            },
-            onToggleVoice = {
-                toggleVoice()
-            },
-            onStartVoiceInput = {
-                requestVoiceInput()
-            },
-            onAppSelected = { app ->
-                handleSelectedApp(app)
-            },
-            onContactSelected = { match ->
-                handleSelectedContact(match)
-            }
+            onTurnOnFlashlight = { requestFlashlightChange(true) },
+            onTurnOffFlashlight = { requestFlashlightChange(false) },
+            onRunTypedCommand = { input -> handleTypedCommand(input) },
+            onConfirmAlarm = { confirmPendingAlarm() },
+            onCancelAlarm = { cancelPendingAlarm() },
+            onConfirmCall = { confirmPendingCall() },
+            onCancelCall = { cancelPendingCall() },
+            onConfirmAppManagement = { confirmPendingAppManagement() },
+            onCancelAppManagement = { cancelPendingAppManagement() },
+            onConfirmMessage = { confirmPendingMessage() },
+            onCancelMessage = { cancelPendingMessage() },
+            onConfirmAddContact = { confirmPendingAddContact() },
+            onCancelAddContact = { cancelPendingAddContact() },
+            onToggleVoice = { toggleVoice() },
+            onStartVoiceInput = { requestVoiceInput() },
+            onAppSelected = { app -> handleSelectedApp(app) },
+            onContactSelected = { match -> handleSelectedContact(match) }
         )
 
         flashlightTool = FlashlightTool(
             context = this,
             onTorchStateChanged = { enabled ->
-                renderState(
-                    AssistantUiState.Success(
-                        if (enabled) {
-                            "Flashlight is on."
-                        } else {
-                            "Flashlight is off."
-                        }
-                    )
-                )
+                renderState(AssistantUiState.Success(if (enabled) "Flashlight is on." else "Flashlight is off."))
             },
             onTorchUnavailable = {
-                renderState(
-                    AssistantUiState.Error(
-                        "The flashlight is unavailable. Close other camera apps and try again."
-                    )
-                )
+                renderState(AssistantUiState.Error("The flashlight is unavailable. Close other camera apps and try again."))
             }
         )
-
         appLaunchTool = AppLaunchTool(this)
         appManagementTool = AppManagementTool(this)
         alarmTool = AlarmTool(this)
@@ -251,20 +164,18 @@ class MainActivity : AppCompatActivity() {
             context = this,
             onReady = {
                 runOnUiThread {
-                    auraScreen.updateVoiceButton(
-                        isMuted = speechTool.isMuted()
-                    )
+                    auraScreen.updateVoiceButton(speechTool.isMuted())
                 }
             },
             onUnavailable = {
                 runOnUiThread {
-                    auraScreen.showStatus(
-                        "Voice output is unavailable on this device."
-                    )
+                    auraScreen.showStatus("Voice output is unavailable on this device.")
                 }
             },
             onListenAfterSpeech = {
-                Unit
+                runOnUiThread {
+                    scheduleAutomaticListening()
+                }
             }
         )
 
@@ -272,30 +183,22 @@ class MainActivity : AppCompatActivity() {
             context = this,
             onListeningStarted = {
                 runOnUiThread {
-                    auraScreen.updateVoiceInputButton(
-                        isListening = true
-                    )
-
+                    auraScreen.updateVoiceInputButton(true)
                     auraScreen.showStatus("Listening...")
                 }
             },
             onListeningFinished = {
                 runOnUiThread {
-                    auraScreen.updateVoiceInputButton(
-                        isListening = false
-                    )
+                    auraScreen.updateVoiceInputButton(false)
                 }
             },
             onTranscriptReceived = { transcript ->
-                runOnUiThread {
-                    handleVoiceTranscript(transcript)
-                }
+                runOnUiThread { handleVoiceTranscript(transcript) }
             },
             onError = { message ->
                 runOnUiThread {
-                    renderState(
-                        AssistantUiState.Error(message)
-                    )
+                    shouldAutoListen = false
+                    renderState(AssistantUiState.Error(message))
                 }
             }
         )
@@ -305,6 +208,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        isDestroyedForAura = true
+        shouldAutoListen = false
         flashlightTool.release()
         speechTool.release()
         voiceInputTool.release()
@@ -312,162 +217,163 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestVoiceInput() {
-        val permissionGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.RECORD_AUDIO
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (permissionGranted) {
-            startVoiceInput()
-        } else {
-            microphonePermissionLauncher.launch(
-                Manifest.permission.RECORD_AUDIO
-            )
-        }
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (granted) startVoiceInput() else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
     private fun startVoiceInput() {
+        shouldAutoListen = false
         speechTool.stop()
         voiceInputTool.startListening()
     }
 
+    private fun scheduleAutomaticListening() {
+        if (!shouldAutoListen || isDestroyedForAura || voiceDialogueState == VoiceDialogueState.None) return
+        shouldAutoListen = false
+        auraScreen.rootView.postDelayed({
+            if (!isDestroyedForAura && voiceDialogueState != VoiceDialogueState.None) {
+                requestVoiceInput()
+            }
+        }, 500)
+    }
+
     private fun handleVoiceTranscript(transcript: String) {
-        val normalizedCommand = voiceCommandNormalizer.normalize(
-            transcript
-        )
-
-        auraScreen.showRecognizedCommand(normalizedCommand)
-
+        val normalized = voiceCommandNormalizer.normalize(transcript)
+        auraScreen.showRecognizedCommand(normalized)
         if (voiceDialogueState != VoiceDialogueState.None) {
-            handleVoiceDialogueResponse(normalizedCommand)
+            handleVoiceDialogueResponse(normalized)
         } else {
-            handleTypedCommand(normalizedCommand)
+            handleTypedCommand(normalized)
         }
     }
 
     private fun handleVoiceDialogueResponse(transcript: String) {
-        when (
-            val response = voiceDialogueInterpreter.interpret(transcript)
-        ) {
-            VoiceDialogueResponse.Yes -> {
-                when (voiceDialogueState) {
-                    is VoiceDialogueState.AwaitingAlarmConfirmation -> {
-                        confirmPendingAlarm()
-                    }
-
-                    is VoiceDialogueState.AwaitingCallConfirmation -> {
-                        confirmPendingCall()
-                    }
-
-                    is VoiceDialogueState.AwaitingAppManagementConfirmation -> {
-                        confirmPendingAppManagement()
-                    }
-
-                    is VoiceDialogueState.AwaitingMessageConfirmation -> {
-                        confirmPendingMessage()
-                    }
-
-                    is VoiceDialogueState.AwaitingAddContactConfirmation -> {
-                        confirmPendingAddContact()
-                    }
-
-                    is VoiceDialogueState.AwaitingContactChoice,
-                    is VoiceDialogueState.AwaitingAppChoice,
-                    is VoiceDialogueState.AwaitingMessageContactChoice,
-                    is VoiceDialogueState.AwaitingMessageRecipient,
-                    is VoiceDialogueState.AwaitingMessageBody,
-                    VoiceDialogueState.None -> {
-                        repeatDialoguePrompt(
-                            "Say first, second, third, fourth, or fifth."
-                        )
-                    }
-                }
+        val state = voiceDialogueState
+        when (state) {
+            is VoiceDialogueState.AwaitingMessageRecipient -> {
+                handleGuidedMessageRecipient(transcript)
+                return
             }
+            is VoiceDialogueState.AwaitingMessageBody -> {
+                handleGuidedMessageBody(transcript)
+                return
+            }
+            else -> Unit
+        }
 
-            VoiceDialogueResponse.No,
-            VoiceDialogueResponse.Cancel -> {
+        when (val response = voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Yes -> when (voiceDialogueState) {
+                is VoiceDialogueState.AwaitingAlarmConfirmation -> confirmPendingAlarm()
+                is VoiceDialogueState.AwaitingCallConfirmation -> confirmPendingCall()
+                is VoiceDialogueState.AwaitingAppManagementConfirmation -> confirmPendingAppManagement()
+                is VoiceDialogueState.AwaitingMessageConfirmation -> confirmPendingMessage()
+                is VoiceDialogueState.AwaitingAddContactConfirmation -> confirmPendingAddContact()
+                else -> repeatDialoguePrompt("Say first, second, third, fourth, or fifth.")
+            }
+            VoiceDialogueResponse.No, VoiceDialogueResponse.Cancel -> cancelCurrentDialogue()
+            VoiceDialogueResponse.Repeat -> repeatDialoguePrompt()
+            is VoiceDialogueResponse.Choice -> handleVoiceChoice(response.index)
+            VoiceDialogueResponse.Unknown -> handleUnknownDialogueResponse()
+        }
+    }
+
+    private fun handleGuidedMessageRecipient(transcript: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
                 cancelCurrentDialogue()
+                return
             }
-
             VoiceDialogueResponse.Repeat -> {
                 repeatDialoguePrompt()
+                return
             }
-
-            is VoiceDialogueResponse.Choice -> {
-                handleVoiceChoice(response.index)
-            }
-
-            VoiceDialogueResponse.Unknown -> {
-                handleUnknownDialogueResponse()
-            }
+            else -> Unit
         }
+
+        val recipient = transcript.trim()
+        if (recipient.isBlank()) {
+            repeatDialoguePrompt("Please say the name or phone number of the person you want to message.")
+            return
+        }
+
+        val number = normalizePhoneNumber(recipient)
+        if (number != null) {
+            pendingMessagePhoneNumber = number
+            pendingMessageContactName = null
+            askForMessageBody(number)
+        } else {
+            pendingMessageContactName = recipient
+            findContactForGuidedMessage(recipient)
+        }
+    }
+
+    private fun handleGuidedMessageBody(transcript: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val message = transcript.trim()
+        if (message.isBlank()) {
+            repeatDialoguePrompt("Please say the message you want to draft.")
+            return
+        }
+
+        val phoneNumber = pendingMessagePhoneNumber
+        if (phoneNumber.isNullOrBlank()) {
+            clearPendingMessage()
+            clearVoiceDialogue()
+            renderState(AssistantUiState.Error("I lost the message recipient. Please start again."))
+            return
+        }
+
+        requestMessageConfirmation(
+            phoneNumber = phoneNumber,
+            contactName = pendingMessageContactName,
+            message = message
+        )
     }
 
     private fun handleVoiceChoice(choiceIndex: Int) {
         when (val state = voiceDialogueState) {
             is VoiceDialogueState.AwaitingContactChoice -> {
-                val selectedContact = pendingContactChoices
-                    .getOrNull(choiceIndex)
-
-                if (selectedContact == null) {
-                    repeatDialoguePrompt(
-                        "That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}."
-                    )
-                    return
+                val match = pendingContactChoices.getOrNull(choiceIndex)
+                if (match == null) repeatDialoguePrompt("That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}.")
+                else {
+                    auraScreen.hideContactChoices()
+                    pendingContactChoices = emptyList()
+                    clearVoiceDialogue()
+                    selectContactForCall(match)
                 }
-
-                auraScreen.hideContactChoices()
-                pendingContactChoices = emptyList()
-                clearVoiceDialogue()
-                selectContactForCall(selectedContact)
             }
-
             is VoiceDialogueState.AwaitingMessageContactChoice -> {
-                val selectedContact = pendingMessageContactChoices
-                    .getOrNull(choiceIndex)
-
-                if (selectedContact == null) {
-                    repeatDialoguePrompt(
-                        "That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}."
-                    )
-                    return
+                val match = pendingMessageContactChoices.getOrNull(choiceIndex)
+                if (match == null) repeatDialoguePrompt("That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}.")
+                else {
+                    auraScreen.hideContactChoices()
+                    pendingMessageContactChoices = emptyList()
+                    clearVoiceDialogue()
+                    selectContactForMessage(match)
                 }
-
-                auraScreen.hideContactChoices()
-                pendingMessageContactChoices = emptyList()
-                clearVoiceDialogue()
-                selectContactForMessage(selectedContact)
             }
-
             is VoiceDialogueState.AwaitingAppChoice -> {
-                val selectedApp = pendingAppChoices
-                    .getOrNull(choiceIndex)
-
-                if (selectedApp == null) {
-                    repeatDialoguePrompt(
-                        "That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}."
-                    )
-                    return
+                val app = pendingAppChoices.getOrNull(choiceIndex)
+                if (app == null) repeatDialoguePrompt("That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}.")
+                else {
+                    auraScreen.hideAppChoices()
+                    pendingAppChoices = emptyList()
+                    clearVoiceDialogue()
+                    openSelectedLaunchableApp(app)
                 }
-
-                auraScreen.hideAppChoices()
-                pendingAppChoices = emptyList()
-                clearVoiceDialogue()
-                openSelectedLaunchableApp(selectedApp)
             }
-
-            is VoiceDialogueState.AwaitingAlarmConfirmation,
-            is VoiceDialogueState.AwaitingCallConfirmation,
-            is VoiceDialogueState.AwaitingAppManagementConfirmation,
-            is VoiceDialogueState.AwaitingMessageConfirmation,
-            is VoiceDialogueState.AwaitingAddContactConfirmation,
-            is VoiceDialogueState.AwaitingMessageRecipient,
-            is VoiceDialogueState.AwaitingMessageBody,
-            VoiceDialogueState.None -> {
-                repeatDialoguePrompt(
-                    "Please say yes, no, cancel, or repeat."
-                )
-            }
+            else -> repeatDialoguePrompt("Please say yes, no, cancel, or repeat.")
         }
     }
 
@@ -475,209 +381,87 @@ class MainActivity : AppCompatActivity() {
         when (voiceDialogueState) {
             is VoiceDialogueState.AwaitingContactChoice,
             is VoiceDialogueState.AwaitingAppChoice,
-            is VoiceDialogueState.AwaitingMessageContactChoice -> {
-                repeatDialoguePrompt(
-                    "Please say first, second, third, fourth, fifth, cancel, or repeat."
-                )
-            }
-
-            is VoiceDialogueState.AwaitingMessageRecipient -> {
-                repeatDialoguePrompt(
-                    "Please say the name or phone number of the person you want to message, cancel, or repeat."
-                )
-            }
-
-            is VoiceDialogueState.AwaitingMessageBody -> {
-                repeatDialoguePrompt(
-                    "Please say the message you want to send, cancel, or repeat."
-                )
-            }
-
-            is VoiceDialogueState.AwaitingAlarmConfirmation,
-            is VoiceDialogueState.AwaitingCallConfirmation,
-            is VoiceDialogueState.AwaitingAppManagementConfirmation,
-            is VoiceDialogueState.AwaitingMessageConfirmation,
-            is VoiceDialogueState.AwaitingAddContactConfirmation -> {
-                repeatDialoguePrompt(
-                    "Please say yes, no, cancel, or repeat."
-                )
-            }
-
-            VoiceDialogueState.None -> Unit
+            is VoiceDialogueState.AwaitingMessageContactChoice -> repeatDialoguePrompt("Please say first, second, third, fourth, fifth, cancel, or repeat.")
+            is VoiceDialogueState.AwaitingMessageRecipient -> repeatDialoguePrompt("Please say the name or phone number of the person you want to message, cancel, or repeat.")
+            is VoiceDialogueState.AwaitingMessageBody -> repeatDialoguePrompt("Please say the message you want to draft, cancel, or repeat.")
+            else -> repeatDialoguePrompt("Please say yes, no, cancel, or repeat.")
         }
     }
 
-    private fun repeatDialoguePrompt(
-        prefix: String? = null
-    ) {
-        val prompt = when (val state = voiceDialogueState) {
-            is VoiceDialogueState.AwaitingAlarmConfirmation -> {
-                state.prompt
-            }
+    private fun repeatDialoguePrompt(prefix: String? = null) {
+        val prompt = dialoguePrompt()
+        val message = if (prefix.isNullOrBlank()) prompt else "$prefix $prompt"
+        renderDialoguePrompt(message)
+    }
 
-            is VoiceDialogueState.AwaitingCallConfirmation -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingContactChoice -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingAppChoice -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingAppManagementConfirmation -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingMessageConfirmation -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingMessageContactChoice -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingAddContactConfirmation -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingMessageRecipient -> {
-                state.prompt
-            }
-
-            is VoiceDialogueState.AwaitingMessageBody -> {
-                state.prompt
-            }
-
-            VoiceDialogueState.None -> {
-                "There is nothing to repeat."
-            }
-        }
-
-        val message = if (prefix.isNullOrBlank()) {
-            prompt
-        } else {
-            "$prefix $prompt"
-        }
-
-        renderState(
-            AssistantUiState.Processing(message)
-        )
+    private fun dialoguePrompt(): String = when (val state = voiceDialogueState) {
+        is VoiceDialogueState.AwaitingAlarmConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingCallConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingContactChoice -> state.prompt
+        is VoiceDialogueState.AwaitingAppChoice -> state.prompt
+        is VoiceDialogueState.AwaitingAppManagementConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingMessageConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingMessageContactChoice -> state.prompt
+        is VoiceDialogueState.AwaitingAddContactConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingMessageRecipient -> state.prompt
+        is VoiceDialogueState.AwaitingMessageBody -> state.prompt
+        VoiceDialogueState.None -> "There is nothing to repeat."
     }
 
     private fun cancelCurrentDialogue() {
         when (voiceDialogueState) {
-            is VoiceDialogueState.AwaitingAlarmConfirmation -> {
-                cancelPendingAlarm()
-            }
-
-            is VoiceDialogueState.AwaitingCallConfirmation -> {
-                cancelPendingCall()
-            }
-
-            is VoiceDialogueState.AwaitingAppManagementConfirmation -> {
-                cancelPendingAppManagement()
-            }
-
-            is VoiceDialogueState.AwaitingMessageConfirmation -> {
-                cancelPendingMessage()
-            }
-
-            is VoiceDialogueState.AwaitingAddContactConfirmation -> {
-                cancelPendingAddContact()
-            }
-
+            is VoiceDialogueState.AwaitingAlarmConfirmation -> cancelPendingAlarm()
+            is VoiceDialogueState.AwaitingCallConfirmation -> cancelPendingCall()
+            is VoiceDialogueState.AwaitingAppManagementConfirmation -> cancelPendingAppManagement()
+            is VoiceDialogueState.AwaitingMessageConfirmation -> cancelPendingMessage()
+            is VoiceDialogueState.AwaitingAddContactConfirmation -> cancelPendingAddContact()
             is VoiceDialogueState.AwaitingContactChoice -> {
                 pendingContactChoices = emptyList()
                 auraScreen.hideContactChoices()
                 clearVoiceDialogue()
-
-                renderState(
-                    AssistantUiState.Success(
-                        "Contact selection cancelled."
-                    )
-                )
+                renderState(AssistantUiState.Success("Contact selection cancelled."))
             }
-
             is VoiceDialogueState.AwaitingMessageContactChoice -> {
-                pendingMessageContactChoices = emptyList()
                 auraScreen.hideContactChoices()
                 clearPendingMessage()
                 clearVoiceDialogue()
-
-                renderState(
-                    AssistantUiState.Success(
-                        "Message recipient selection cancelled."
-                    )
-                )
+                renderState(AssistantUiState.Success("Message recipient selection cancelled."))
             }
-
             is VoiceDialogueState.AwaitingAppChoice -> {
                 pendingAppChoices = emptyList()
                 auraScreen.hideAppChoices()
                 clearVoiceDialogue()
-
-                renderState(
-                    AssistantUiState.Success(
-                        "App selection cancelled."
-                    )
-                )
+                renderState(AssistantUiState.Success("App selection cancelled."))
             }
-
             is VoiceDialogueState.AwaitingMessageRecipient,
             is VoiceDialogueState.AwaitingMessageBody -> {
                 clearPendingMessage()
                 clearVoiceDialogue()
-
-                renderState(
-                    AssistantUiState.Success(
-                        "Message composition cancelled."
-                    )
-                )
+                renderState(AssistantUiState.Success("Message composition cancelled."))
             }
-
-            VoiceDialogueState.None -> {
-                renderState(AssistantUiState.Idle)
-            }
+            VoiceDialogueState.None -> renderState(AssistantUiState.Idle)
         }
     }
 
     private fun clearVoiceDialogue() {
+        shouldAutoListen = false
         voiceDialogueState = VoiceDialogueState.None
     }
 
-    private fun choiceWord(choiceCount: Int): String {
-        return when (choiceCount) {
-            1 -> "first"
-            2 -> "second"
-            3 -> "third"
-            4 -> "fourth"
-            else -> "fifth"
-        }
+    private fun choiceWord(count: Int): String = when (count) {
+        1 -> "first"
+        2 -> "second"
+        3 -> "third"
+        4 -> "fourth"
+        else -> "fifth"
     }
 
     private fun toggleVoice() {
-        val newMutedState = !speechTool.isMuted()
-
-        speechTool.setMuted(newMutedState)
-
-        auraScreen.updateVoiceButton(
-            isMuted = newMutedState
-        )
-
-        auraScreen.showStatus(
-            if (newMutedState) {
-                "Voice responses muted."
-            } else {
-                "Voice responses enabled."
-            }
-        )
-
-        if (!newMutedState) {
-            speechTool.speak("Voice responses enabled.")
-        }
+        val muted = !speechTool.isMuted()
+        speechTool.setMuted(muted)
+        auraScreen.updateVoiceButton(muted)
+        auraScreen.showStatus(if (muted) "Voice responses muted." else "Voice responses enabled.")
+        if (!muted) speechTool.speak("Voice responses enabled.")
     }
 
     private fun handleTypedCommand(input: String) {
@@ -686,241 +470,137 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideAppManagementConfirmation()
         auraScreen.hideMessageConfirmation()
         auraScreen.hideAddContactConfirmation()
-
         pendingAppChoices = emptyList()
         pendingContactChoices = emptyList()
         pendingMessageContactChoices = emptyList()
-
         clearVoiceDialogue()
 
         when (val command = commandRouter.route(input)) {
             AuraCommand.TurnFlashlightOn -> {
                 auraScreen.clearCommandInput()
-                requestFlashlightChange(enabled = true)
+                requestFlashlightChange(true)
             }
-
             AuraCommand.TurnFlashlightOff -> {
                 auraScreen.clearCommandInput()
-                requestFlashlightChange(enabled = false)
+                requestFlashlightChange(false)
             }
-
             is AuraCommand.OpenApp -> {
                 auraScreen.clearCommandInput()
                 runOpenAppCommand(command.appAlias)
             }
-
             is AuraCommand.ManageApp -> {
                 auraScreen.clearCommandInput()
                 requestAppManagement(command.appAlias)
             }
-
             AuraCommand.CloseAura -> {
                 auraScreen.clearCommandInput()
                 closeAura()
             }
-
             is AuraCommand.SetAlarm -> {
                 auraScreen.clearCommandInput()
                 requestAlarmConfirmation(command.time)
             }
-
             is AuraCommand.CallNumber -> {
                 auraScreen.clearCommandInput()
-
-                requestCallConfirmation(
-                    phoneNumber = command.phoneNumber,
-                    contactName = null
-                )
+                requestCallConfirmation(command.phoneNumber, null)
             }
-
             is AuraCommand.CallContact -> {
                 auraScreen.clearCommandInput()
                 requestContactLookup(command.contactName)
             }
-
             is AuraCommand.SendMessageToNumber -> {
                 auraScreen.clearCommandInput()
-
-                requestMessageConfirmation(
-                    phoneNumber = command.phoneNumber,
-                    contactName = null,
-                    message = command.message
-                )
+                requestMessageConfirmation(command.phoneNumber, null, command.message)
             }
-
             is AuraCommand.SendMessageToContact -> {
                 auraScreen.clearCommandInput()
-
-                requestMessageContactLookup(
-                    contactName = command.contactName,
-                    message = command.message
-                )
+                requestMessageContactLookup(command.contactName, command.message)
             }
-
             is AuraCommand.AddContact -> {
                 auraScreen.clearCommandInput()
-
-                requestAddContactConfirmation(
-                    displayName = command.displayName,
-                    phoneNumber = command.phoneNumber
-                )
+                requestAddContactConfirmation(command.displayName, command.phoneNumber)
             }
-
-            AuraCommand.Empty -> {
-                renderState(
-                    AssistantUiState.Error(
-                        "Type or say a command first."
-                    )
-                )
-            }
-
-            is AuraCommand.Unsupported -> {
-                handleUnsupportedCommand(input)
-            }
+            AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
+            is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
         }
     }
 
     private fun handleUnsupportedCommand(input: String) {
-        val normalizedInput = input
-            .lowercase(Locale.US)
-            .trim()
-
-        if (normalizedInput.startsWith("open ")) {
-            val appQuery = normalizedInput
-                .removePrefix("open ")
-                .trim()
-
-            if (appQuery.isBlank()) {
-                renderState(
-                    AssistantUiState.Error(
-                        "Tell me which app you want to open."
-                    )
-                )
-                return
-            }
-
-            findAndOpenLaunchableApp(appQuery)
+        val command = input.lowercase(Locale.US).trim()
+        if (command in setOf("send a message", "send message", "compose a message", "compose message", "write a message", "write message", "text someone", "message someone")) {
+            startGuidedMessage()
             return
         }
+        if (command.startsWith("open ")) {
+            val app = command.removePrefix("open ").trim()
+            if (app.isNotBlank()) {
+                findAndOpenLaunchableApp(app)
+                return
+            }
+        }
+        renderState(AssistantUiState.Error("I do not support that command yet. Try “send a message”, “add contact John 08012345678”, “open WhatsApp”, “call John”, or “set alarm for 7 AM.”"))
+    }
 
-        renderState(
-            AssistantUiState.Error(
-                "I do not support that command yet. Try “add contact John 08012345678”, “open WhatsApp”, “close WhatsApp”, “call John”, “text Mum hello”, or “set alarm for 7 AM.”"
-            )
-        )
+    private fun startGuidedMessage() {
+        clearPendingMessage()
+        val prompt = "Who should I message?"
+        voiceDialogueState = VoiceDialogueState.AwaitingMessageRecipient(prompt)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun requestFlashlightChange(enabled: Boolean) {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (granted) runFlashlightCommand(enabled) else {
+            pendingTorchState = enabled
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun runFlashlightCommand(enabled: Boolean) {
+        renderState(AssistantUiState.Processing(if (enabled) "Turning on flashlight..." else "Turning off flashlight..."))
+        when (val result = if (enabled) flashlightTool.turnOn() else flashlightTool.turnOff()) {
+            is ToolResult.Success -> auraScreen.showStatus(result.message)
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
     }
 
     private fun closeAura() {
-        renderState(
-            AssistantUiState.Success(
-                "Closing Aura."
-            )
-        )
-
-        auraScreen.rootView.postDelayed(
-            {
-                finishAndRemoveTask()
-            },
-            450
-        )
+        renderState(AssistantUiState.Success("Closing Aura."))
+        auraScreen.rootView.postDelayed({ finishAndRemoveTask() }, 450)
     }
 
-    private fun requestAppManagement(appQuery: String) {
-        val matches = appLaunchTool.findLaunchableApps(appQuery)
-
+    private fun requestAppManagement(query: String) {
+        val matches = appLaunchTool.findLaunchableApps(query)
         if (matches.isEmpty()) {
-            renderState(
-                AssistantUiState.Error(
-                    "I could not find a launchable app named $appQuery."
-                )
-            )
+            renderState(AssistantUiState.Error("I could not find a launchable app named $query."))
             return
         }
-
-        val exactMatch = matches.firstOrNull { app ->
-            normalizeAppName(app.label) == normalizeAppName(appQuery)
-        }
-
-        if (exactMatch != null) {
-            requestAppManagementConfirmation(exactMatch)
-            return
-        }
-
-        if (matches.size == 1) {
-            requestAppManagementConfirmation(matches.first())
-            return
-        }
-
-        val prompt = buildAppChoicePrompt(
-            matches = matches,
-            actionDescription = "manage"
-        )
-
-        pendingAppChoices = matches
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingAppChoice(
-                prompt = prompt,
-                choiceCount = matches.size
-            )
-
-        auraScreen.showAppChoices(matches)
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        val exact = matches.firstOrNull { normalizeAppName(it.label) == normalizeAppName(query) }
+        if (exact != null) requestAppManagementConfirmation(exact)
+        else if (matches.size == 1) requestAppManagementConfirmation(matches.first())
+        else showAppChoices(matches, "manage")
     }
 
     private fun requestAppManagementConfirmation(app: LaunchableApp) {
         pendingManagedApp = app
-
-        val prompt =
-            "Open Android settings for ${app.label}? Say yes or no."
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingAppManagementConfirmation(
-                prompt = prompt
-            )
-
-        auraScreen.showAppManagementConfirmation(
-            "Open Android settings for ${app.label}?"
-        )
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        val prompt = "Open Android settings for ${app.label}? Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingAppManagementConfirmation(prompt)
+        auraScreen.showAppManagementConfirmation("Open Android settings for ${app.label}?")
+        renderDialoguePrompt(prompt)
     }
 
     private fun confirmPendingAppManagement() {
-        val app = pendingManagedApp
-
-        if (app == null) {
+        val app = pendingManagedApp ?: run {
             clearVoiceDialogue()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no app management request to confirm."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no app management request to confirm."))
             return
         }
-
         auraScreen.hideAppManagementConfirmation()
         pendingManagedApp = null
         clearVoiceDialogue()
-
         when (val result = appManagementTool.openAppInfo(app)) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
@@ -932,170 +612,66 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestContactLookup(contactName: String) {
-        val permissionGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (permissionGranted) {
-            findContactToCall(contactName)
-        } else {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (granted) findContactToCall(contactName) else {
             pendingContactName = contactName
-
-            contactsPermissionLauncher.launch(
-                Manifest.permission.READ_CONTACTS
-            )
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
         }
     }
 
     private fun findContactToCall(contactName: String) {
-        renderState(
-            AssistantUiState.Processing(
-                "Looking for $contactName in your contacts..."
-            )
-        )
-
+        renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
         val matches = contactLookupTool.findPhoneContacts(contactName)
-
         if (matches.isEmpty()) {
-            renderState(
-                AssistantUiState.Error(
-                    "I could not find a phone contact named $contactName."
-                )
-            )
-            return
-        }
-
-        val exactMatch = matches.firstOrNull { match ->
-            normalizeContactName(match.displayName) ==
-                normalizeContactName(contactName)
-        }
-
-        if (exactMatch != null && matches.size == 1) {
-            selectContactForCall(exactMatch)
-            return
-        }
-
-        if (matches.size == 1) {
+            renderState(AssistantUiState.Error("I could not find a phone contact named $contactName."))
+        } else if (matches.size == 1) {
             selectContactForCall(matches.first())
-            return
+        } else {
+            pendingContactChoices = matches
+            val prompt = buildContactChoicePrompt(matches, "call")
+            voiceDialogueState = VoiceDialogueState.AwaitingContactChoice(prompt, matches.size)
+            auraScreen.showContactChoices(matches)
+            renderDialoguePrompt(prompt)
         }
-
-        val prompt = buildContactChoicePrompt(
-            matches = matches,
-            actionDescription = "call"
-        )
-
-        pendingContactChoices = matches
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingContactChoice(
-                prompt = prompt,
-                choiceCount = matches.size
-            )
-
-        auraScreen.showContactChoices(matches)
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
     }
 
     private fun selectContactForCall(match: ContactMatch) {
-        requestCallConfirmation(
-            phoneNumber = match.phoneNumber,
-            contactName = match.displayName
-        )
+        requestCallConfirmation(match.phoneNumber, match.displayName)
     }
 
-    private fun requestCallConfirmation(
-        phoneNumber: String,
-        contactName: String?
-    ) {
+    private fun requestCallConfirmation(phoneNumber: String, contactName: String?) {
         pendingPhoneNumber = phoneNumber
         pendingContactDisplayName = contactName
-
-        val targetDescription = if (contactName != null) {
-            "$contactName at $phoneNumber"
-        } else {
-            phoneNumber
-        }
-
-        val prompt = "Call $targetDescription now? Say yes or no."
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingCallConfirmation(
-                prompt = prompt
-            )
-
-        auraScreen.showCallConfirmation(
-            "Call $targetDescription now?"
-        )
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        val target = if (contactName == null) phoneNumber else "$contactName at $phoneNumber"
+        val prompt = "Call $target now? Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingCallConfirmation(prompt)
+        auraScreen.showCallConfirmation("Call $target now?")
+        renderDialoguePrompt(prompt)
     }
 
     private fun confirmPendingCall() {
-        val phoneNumber = pendingPhoneNumber
-
-        if (phoneNumber == null) {
+        val number = pendingPhoneNumber ?: run {
             clearVoiceDialogue()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no pending call to confirm."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no pending call to confirm."))
             return
         }
-
-        val permissionGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CALL_PHONE
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (permissionGranted) {
-            placeConfirmedCall()
-        } else {
-            phonePermissionLauncher.launch(
-                Manifest.permission.CALL_PHONE
-            )
-        }
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        if (granted) placeConfirmedCall() else phonePermissionLauncher.launch(Manifest.permission.CALL_PHONE)
     }
 
     private fun placeConfirmedCall() {
-        val phoneNumber = pendingPhoneNumber
-
-        if (phoneNumber == null) {
+        val number = pendingPhoneNumber ?: run {
             clearVoiceDialogue()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no pending call to place."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no pending call to place."))
             return
         }
-
         auraScreen.hideCallConfirmation()
         pendingPhoneNumber = null
         pendingContactDisplayName = null
         clearVoiceDialogue()
-
-        when (val result = callTool.placeCall(phoneNumber)) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+        when (val result = callTool.placeCall(number)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
@@ -1107,180 +683,99 @@ class MainActivity : AppCompatActivity() {
         renderState(AssistantUiState.Idle)
     }
 
-    private fun requestMessageContactLookup(
-        contactName: String,
-        message: String
-    ) {
+    private fun requestMessageContactLookup(contactName: String, message: String) {
         pendingMessageContactName = contactName
         pendingMessageText = message
-
-        val permissionGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.READ_CONTACTS
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (permissionGranted) {
-            findContactForMessage(contactName)
-        } else {
-            messageContactsPermissionLauncher.launch(
-                Manifest.permission.READ_CONTACTS
-            )
-        }
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (granted) findContactForMessage(contactName) else messageContactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
     }
 
     private fun findContactForMessage(contactName: String) {
-        val message = pendingMessageText
-
-        if (message.isNullOrBlank()) {
+        val message = pendingMessageText ?: run {
             clearPendingMessage()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no message text to send."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no message text to send."))
             return
         }
-
-        renderState(
-            AssistantUiState.Processing(
-                "Looking for $contactName in your contacts..."
-            )
-        )
-
+        renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
         val matches = contactLookupTool.findPhoneContacts(contactName)
-
         if (matches.isEmpty()) {
             clearPendingMessage()
-
-            renderState(
-                AssistantUiState.Error(
-                    "I could not find a phone contact named $contactName."
-                )
-            )
-            return
-        }
-
-        val exactMatch = matches.firstOrNull { match ->
-            normalizeContactName(match.displayName) ==
-                normalizeContactName(contactName)
-        }
-
-        if (exactMatch != null && matches.size == 1) {
-            selectContactForMessage(exactMatch)
-            return
-        }
-
-        if (matches.size == 1) {
+            renderState(AssistantUiState.Error("I could not find a phone contact named $contactName."))
+        } else if (matches.size == 1) {
             selectContactForMessage(matches.first())
+        } else {
+            pendingMessageContactChoices = matches
+            val prompt = buildContactChoicePrompt(matches, "message")
+            voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
+            auraScreen.showContactChoices(matches)
+            renderDialoguePrompt(prompt)
+        }
+    }
+
+    private fun findContactForGuidedMessage(contactName: String) {
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            messageContactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
             return
         }
-
-        val prompt = buildContactChoicePrompt(
-            matches = matches,
-            actionDescription = "message"
-        )
-
-        pendingMessageContactChoices = matches
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingMessageContactChoice(
-                prompt = prompt,
-                choiceCount = matches.size
-            )
-
-        auraScreen.showContactChoices(matches)
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
+        val matches = contactLookupTool.findPhoneContacts(contactName)
+        if (matches.isEmpty()) {
+            val prompt = "I could not find a phone contact named $contactName. Who should I message?"
+            voiceDialogueState = VoiceDialogueState.AwaitingMessageRecipient(prompt)
+            renderDialoguePrompt(prompt)
+        } else if (matches.size == 1) {
+            val match = matches.first()
+            pendingMessagePhoneNumber = match.phoneNumber
+            pendingMessageContactName = match.displayName
+            askForMessageBody(match.displayName)
+        } else {
+            pendingMessageContactChoices = matches
+            val prompt = buildContactChoicePrompt(matches, "message")
+            voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
+            auraScreen.showContactChoices(matches)
+            renderDialoguePrompt(prompt)
+        }
     }
 
     private fun selectContactForMessage(match: ContactMatch) {
-        val message = pendingMessageText
-
-        if (message.isNullOrBlank()) {
-            clearPendingMessage()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no message text to send."
-                )
-            )
-            return
-        }
-
-        requestMessageConfirmation(
-            phoneNumber = match.phoneNumber,
-            contactName = match.displayName,
-            message = message
-        )
+        pendingMessagePhoneNumber = match.phoneNumber
+        pendingMessageContactName = match.displayName
+        askForMessageBody(match.displayName)
     }
 
-    private fun requestMessageConfirmation(
-        phoneNumber: String,
-        contactName: String?,
-        message: String
-    ) {
+    private fun askForMessageBody(recipientDescription: String) {
+        val prompt = "What should I say to $recipientDescription?"
+        voiceDialogueState = VoiceDialogueState.AwaitingMessageBody(prompt, recipientDescription)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun requestMessageConfirmation(phoneNumber: String, contactName: String?, message: String) {
         pendingMessagePhoneNumber = phoneNumber
         pendingMessageContactName = contactName
         pendingMessageText = message
-
-        val targetDescription = if (contactName != null) {
-            "$contactName at $phoneNumber"
-        } else {
-            phoneNumber
-        }
-
-        val prompt =
-            "Open an SMS draft for $targetDescription with this message: $message. Say yes or no."
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingMessageConfirmation(
-                prompt = prompt
-            )
-
-        auraScreen.showMessageConfirmation(
-            "Open SMS draft for $targetDescription?\n\nMessage:\n$message"
-        )
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        val target = if (contactName == null) phoneNumber else "$contactName at $phoneNumber"
+        val prompt = "Open an SMS draft for $target with this message: $message. Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingMessageConfirmation(prompt)
+        auraScreen.showMessageConfirmation("Open SMS draft for $target?\n\nMessage:\n$message")
+        renderDialoguePrompt(prompt)
     }
 
     private fun confirmPendingMessage() {
-        val phoneNumber = pendingMessagePhoneNumber
+        val number = pendingMessagePhoneNumber
         val message = pendingMessageText
-
-        if (phoneNumber.isNullOrBlank() || message.isNullOrBlank()) {
+        if (number.isNullOrBlank() || message.isNullOrBlank()) {
             clearPendingMessage()
             clearVoiceDialogue()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no pending message to confirm."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no pending message to confirm."))
             return
         }
-
         auraScreen.hideMessageConfirmation()
         clearPendingMessage()
         clearVoiceDialogue()
-
-        when (val result = smsTool.openSmsComposer(phoneNumber, message)) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+        when (val result = smsTool.openSmsComposer(number, message)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
@@ -1298,67 +793,30 @@ class MainActivity : AppCompatActivity() {
         pendingMessageContactChoices = emptyList()
     }
 
-    private fun requestAddContactConfirmation(
-        displayName: String,
-        phoneNumber: String
-    ) {
-        pendingNewContactName = displayName
-        pendingNewContactPhoneNumber = phoneNumber
-
-        val prompt =
-            "Open the Contacts editor to add $displayName with $phoneNumber? Say yes or no."
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingAddContactConfirmation(
-                prompt = prompt
-            )
-
-        auraScreen.showAddContactConfirmation(
-            "Open the Contacts editor to add $displayName with $phoneNumber?"
-        )
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+    private fun requestAddContactConfirmation(name: String, number: String) {
+        pendingNewContactName = name
+        pendingNewContactPhoneNumber = number
+        val prompt = "Open the Contacts editor to add $name with $number? Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingAddContactConfirmation(prompt)
+        auraScreen.showAddContactConfirmation("Open the Contacts editor to add $name with $number?")
+        renderDialoguePrompt(prompt)
     }
 
     private fun confirmPendingAddContact() {
-        val displayName = pendingNewContactName
-        val phoneNumber = pendingNewContactPhoneNumber
-
-        if (displayName.isNullOrBlank() || phoneNumber.isNullOrBlank()) {
+        val name = pendingNewContactName
+        val number = pendingNewContactPhoneNumber
+        if (name.isNullOrBlank() || number.isNullOrBlank()) {
             clearPendingAddContact()
             clearVoiceDialogue()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no pending contact to add."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no pending contact to add."))
             return
         }
-
         auraScreen.hideAddContactConfirmation()
         clearPendingAddContact()
         clearVoiceDialogue()
-
-        when (
-            val result = contactEditorTool.openAddContactEditor(
-                displayName = displayName,
-                phoneNumber = phoneNumber
-            )
-        ) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+        when (val result = contactEditorTool.openAddContactEditor(name, number)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
@@ -1382,7 +840,6 @@ class MainActivity : AppCompatActivity() {
                 clearVoiceDialogue()
                 selectContactForMessage(match)
             }
-
             else -> {
                 auraScreen.hideContactChoices()
                 pendingContactChoices = emptyList()
@@ -1392,211 +849,84 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun runOpenAppCommand(appAlias: String) {
-        val supportedApp = SupportedApps.findByAlias(appAlias)
-
-        if (supportedApp == null) {
-            findAndOpenLaunchableApp(appAlias)
+    private fun runOpenAppCommand(alias: String) {
+        val supported = SupportedApps.findByAlias(alias)
+        if (supported == null) {
+            findAndOpenLaunchableApp(alias)
             return
         }
-
-        renderState(
-            AssistantUiState.Processing(
-                "Opening ${supportedApp.displayName}..."
-            )
-        )
-
-        when (val result = appLaunchTool.open(supportedApp)) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+        renderState(AssistantUiState.Processing("Opening ${supported.displayName}..."))
+        when (val result = appLaunchTool.open(supported)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
-    private fun findAndOpenLaunchableApp(appQuery: String) {
-        val matches = appLaunchTool.findLaunchableApps(appQuery)
-
+    private fun findAndOpenLaunchableApp(query: String) {
+        val matches = appLaunchTool.findLaunchableApps(query)
         if (matches.isEmpty()) {
-            renderState(
-                AssistantUiState.Error(
-                    "I could not find a launchable app named $appQuery."
-                )
-            )
+            renderState(AssistantUiState.Error("I could not find a launchable app named $query."))
             return
         }
+        val exact = matches.firstOrNull { normalizeAppName(it.label) == normalizeAppName(query) }
+        if (exact != null) openSelectedLaunchableApp(exact)
+        else if (matches.size == 1) openSelectedLaunchableApp(matches.first())
+        else showAppChoices(matches, "open")
+    }
 
-        val exactMatch = matches.firstOrNull { app ->
-            normalizeAppName(app.label) == normalizeAppName(appQuery)
-        }
-
-        if (exactMatch != null) {
-            openSelectedLaunchableApp(exactMatch)
-            return
-        }
-
-        if (matches.size == 1) {
-            openSelectedLaunchableApp(matches.first())
-            return
-        }
-
-        val prompt = buildAppChoicePrompt(
-            matches = matches,
-            actionDescription = "open"
-        )
-
+    private fun showAppChoices(matches: List<LaunchableApp>, action: String) {
         pendingAppChoices = matches
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingAppChoice(
-                prompt = prompt,
-                choiceCount = matches.size
-            )
-
+        val prompt = buildAppChoicePrompt(matches, action)
+        voiceDialogueState = VoiceDialogueState.AwaitingAppChoice(prompt, matches.size)
         auraScreen.showAppChoices(matches)
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        renderDialoguePrompt(prompt)
     }
 
     private fun handleSelectedApp(app: LaunchableApp) {
-        when (voiceDialogueState) {
-            is VoiceDialogueState.AwaitingAppChoice -> {
-                auraScreen.hideAppChoices()
-                pendingAppChoices = emptyList()
-                clearVoiceDialogue()
-                openSelectedLaunchableApp(app)
-            }
-
-            else -> {
-                auraScreen.hideAppChoices()
-                openSelectedLaunchableApp(app)
-            }
-        }
+        auraScreen.hideAppChoices()
+        pendingAppChoices = emptyList()
+        clearVoiceDialogue()
+        openSelectedLaunchableApp(app)
     }
 
     private fun openSelectedLaunchableApp(app: LaunchableApp) {
-        renderState(
-            AssistantUiState.Processing(
-                "Opening ${app.label}..."
-            )
-        )
-
+        renderState(AssistantUiState.Processing("Opening ${app.label}..."))
         when (val result = appLaunchTool.openLaunchableApp(app)) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
-    private fun buildAppChoicePrompt(
-        matches: List<LaunchableApp>,
-        actionDescription: String
-    ): String {
-        val choices = matches.mapIndexed { index, app ->
-            "${choiceWord(index + 1)}, ${app.label}"
-        }.joinToString(". ")
-
-        return "I found ${matches.size} apps to $actionDescription. $choices. Say first through ${choiceWord(matches.size)}, cancel, or repeat."
+    private fun buildAppChoicePrompt(matches: List<LaunchableApp>, action: String): String {
+        val choices = matches.mapIndexed { index, app -> "${choiceWord(index + 1)}, ${app.label}" }.joinToString(". ")
+        return "I found ${matches.size} apps to $action. $choices. Say first through ${choiceWord(matches.size)}, cancel, or repeat."
     }
 
-    private fun buildContactChoicePrompt(
-        matches: List<ContactMatch>,
-        actionDescription: String
-    ): String {
-        val choices = matches.mapIndexed { index, match ->
-            "${choiceWord(index + 1)}, ${match.displayName}"
-        }.joinToString(". ")
-
-        return "I found ${matches.size} contacts to $actionDescription. $choices. Say first through ${choiceWord(matches.size)}, cancel, or repeat."
-    }
-
-    private fun normalizeContactName(name: String): String {
-        return name
-            .lowercase(Locale.US)
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
-
-    private fun normalizeAppName(name: String): String {
-        return name
-            .lowercase(Locale.US)
-            .replace(Regex("[^a-z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+    private fun buildContactChoicePrompt(matches: List<ContactMatch>, action: String): String {
+        val choices = matches.mapIndexed { index, match -> "${choiceWord(index + 1)}, ${match.displayName}" }.joinToString(". ")
+        return "I found ${matches.size} contacts to $action. $choices. Say first through ${choiceWord(matches.size)}, cancel, or repeat."
     }
 
     private fun requestAlarmConfirmation(time: AlarmTime) {
         pendingAlarmTime = time
-
-        val prompt =
-            "Set an alarm for ${formatAlarmTime(time)}? Say yes or no."
-
-        voiceDialogueState =
-            VoiceDialogueState.AwaitingAlarmConfirmation(
-                prompt = prompt
-            )
-
-        auraScreen.showAlarmConfirmation(
-            "Set an alarm for ${formatAlarmTime(time)}?"
-        )
-
-        renderState(
-            AssistantUiState.Processing(prompt)
-        )
+        val prompt = "Set an alarm for ${formatAlarmTime(time)}? Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingAlarmConfirmation(prompt)
+        auraScreen.showAlarmConfirmation("Set an alarm for ${formatAlarmTime(time)}?")
+        renderDialoguePrompt(prompt)
     }
 
     private fun confirmPendingAlarm() {
-        val time = pendingAlarmTime
-
-        if (time == null) {
+        val time = pendingAlarmTime ?: run {
             clearVoiceDialogue()
-
-            renderState(
-                AssistantUiState.Error(
-                    "There is no pending alarm to confirm."
-                )
-            )
+            renderState(AssistantUiState.Error("There is no pending alarm to confirm."))
             return
         }
-
         auraScreen.hideAlarmConfirmation()
         pendingAlarmTime = null
         clearVoiceDialogue()
-
-        when (
-            val result = alarmTool.setAlarm(
-                hour = time.hour,
-                minute = time.minute
-            )
-        ) {
-            is ToolResult.Success -> {
-                renderState(
-                    AssistantUiState.Success(result.message)
-                )
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+        when (val result = alarmTool.setAlarm(time.hour, time.minute)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
@@ -1609,96 +939,42 @@ class MainActivity : AppCompatActivity() {
 
     private fun formatAlarmTime(time: AlarmTime): String {
         val suffix = if (time.hour < 12) "AM" else "PM"
-
-        val hourIn12 = when (time.hour % 12) {
+        val hour = when (time.hour % 12) {
             0 -> 12
             else -> time.hour % 12
         }
-
-        return String.format(
-            "%d:%02d %s",
-            hourIn12,
-            time.minute,
-            suffix
-        )
+        return String.format("%d:%02d %s", hour, time.minute, suffix)
     }
 
-    private fun requestFlashlightChange(enabled: Boolean) {
-        val permissionGranted = ContextCompat.checkSelfPermission(
-            this,
-            Manifest.permission.CAMERA
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (permissionGranted) {
-            runFlashlightCommand(enabled)
-        } else {
-            pendingTorchState = enabled
-
-            cameraPermissionLauncher.launch(
-                Manifest.permission.CAMERA
-            )
-        }
+    private fun normalizePhoneNumber(value: String): String? {
+        val trimmed = value.trim()
+        val digits = trimmed.filter { it.isDigit() }
+        if (digits.length !in 7..15) return null
+        return if (trimmed.startsWith("+")) "+$digits" else digits
     }
 
-    private fun runFlashlightCommand(enabled: Boolean) {
-        renderState(
-            AssistantUiState.Processing(
-                if (enabled) {
-                    "Turning on flashlight..."
-                } else {
-                    "Turning off flashlight..."
-                }
-            )
-        )
+    private fun normalizeContactName(name: String): String = name.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
 
-        val result = if (enabled) {
-            flashlightTool.turnOn()
+    private fun normalizeAppName(name: String): String = name.lowercase(Locale.US).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun renderDialoguePrompt(message: String) {
+        shouldAutoListen = true
+        auraScreen.showStatus(message)
+        if (speechTool.isMuted()) {
+            scheduleAutomaticListening()
         } else {
-            flashlightTool.turnOff()
-        }
-
-        when (result) {
-            is ToolResult.Success -> {
-                auraScreen.showStatus(result.message)
-            }
-
-            is ToolResult.Failure -> {
-                renderState(
-                    AssistantUiState.Error(result.message)
-                )
-            }
+            speechTool.speakAndListen(message)
         }
     }
 
     private fun renderState(state: AssistantUiState) {
         val message = when (state) {
-            AssistantUiState.Idle -> {
-                "Ready to help."
-            }
-
-            is AssistantUiState.Processing -> {
-                state.message
-            }
-
-            is AssistantUiState.Success -> {
-                state.message
-            }
-
-            is AssistantUiState.Error -> {
-                state.message
-            }
+            AssistantUiState.Idle -> "Ready to help."
+            is AssistantUiState.Processing -> state.message
+            is AssistantUiState.Success -> state.message
+            is AssistantUiState.Error -> state.message
         }
-
         auraScreen.showStatus(message)
-
-        when (state) {
-            AssistantUiState.Idle -> Unit
-
-            is AssistantUiState.Processing,
-            is AssistantUiState.Success,
-            is AssistantUiState.Error -> {
-                speechTool.speak(message)
-            }
-        }
+        if (state !is AssistantUiState.Idle) speechTool.speak(message)
     }
 }
