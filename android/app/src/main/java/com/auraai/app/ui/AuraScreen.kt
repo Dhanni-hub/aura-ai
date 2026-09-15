@@ -30,6 +30,8 @@ class AuraScreen(
     onCancelSms: () -> Unit,
     onConfirmAddContact: () -> Unit,
     onCancelAddContact: () -> Unit,
+    onConfirmDirectContactCreation: () -> Unit,
+    onCancelDirectContactCreation: () -> Unit,
     onConfirmReminder: () -> Unit,
     onCancelReminder: () -> Unit,
     onToggleVoice: () -> Unit,
@@ -186,6 +188,29 @@ class AuraScreen(
         visibility = View.GONE
         setOnClickListener {
             onCancelAddContact()
+        }
+    }
+
+    private val directContactCreationConfirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val confirmDirectContactCreationButton = Button(context).apply {
+        text = "Create Contact"
+        visibility = View.GONE
+        setOnClickListener {
+            onConfirmDirectContactCreation()
+        }
+    }
+
+    private val cancelDirectContactCreationButton = Button(context).apply {
+        text = "Cancel"
+        visibility = View.GONE
+        setOnClickListener {
+            onCancelDirectContactCreation()
         }
     }
 
@@ -575,6 +600,32 @@ class AuraScreen(
         )
 
         addView(
+            directContactCreationConfirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmDirectContactCreationButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelDirectContactCreationButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
+
+        addView(
             reminderConfirmationText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -837,6 +888,23 @@ class AuraScreen(
         addContactConfirmationText.visibility = View.GONE
         confirmAddContactButton.visibility = View.GONE
         cancelAddContactButton.visibility = View.GONE
+    }
+
+    fun showDirectContactCreationConfirmation(message: String) {
+        directContactCreationConfirmationText.text = message
+        directContactCreationConfirmationText.visibility = View.VISIBLE
+        confirmDirectContactCreationButton.visibility = View.VISIBLE
+        cancelDirectContactCreationButton.visibility = View.VISIBLE
+
+        rootView.post {
+            rootView.smoothScrollTo(0, directContactCreationConfirmationText.top)
+        }
+    }
+
+    fun hideDirectContactCreationConfirmation() {
+        directContactCreationConfirmationText.visibility = View.GONE
+        confirmDirectContactCreationButton.visibility = View.GONE
+        cancelDirectContactCreationButton.visibility = View.GONE
     }
 
     fun showReminderConfirmation(message: String) {

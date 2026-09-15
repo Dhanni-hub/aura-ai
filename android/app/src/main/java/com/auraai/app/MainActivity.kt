@@ -25,6 +25,7 @@ import com.auraai.app.tools.calls.CallTool
 import com.auraai.app.tools.contacts.ContactEditorTool
 import com.auraai.app.tools.contacts.ContactLookupTool
 import com.auraai.app.tools.contacts.ContactMatch
+import com.auraai.app.tools.contacts.DirectContactTool
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.messages.SmsTool
 import com.auraai.app.tools.reminders.ReminderTool
@@ -47,6 +48,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var callTool: CallTool
     private lateinit var contactLookupTool: ContactLookupTool
     private lateinit var contactEditorTool: ContactEditorTool
+    private lateinit var directContactTool: DirectContactTool
     private lateinit var smsTool: SmsTool
     private lateinit var reminderTool: ReminderTool
     private lateinit var speechTool: SpeechTool
@@ -69,6 +71,9 @@ class MainActivity : AppCompatActivity() {
     private var pendingSmsSendInProgress = false
     private var pendingNewContactName: String? = null
     private var pendingNewContactPhoneNumber: String? = null
+    private var pendingDirectContactName: String? = null
+    private var pendingDirectContactPhoneNumber: String? = null
+    private var directContactCreationInProgress = false
     private var voiceDialogueState: VoiceDialogueState = VoiceDialogueState.None
     private var shouldAutoListen = false
     private var isDestroyedForAura = false
@@ -153,6 +158,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val writeContactsPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                createConfirmedDirectContact()
+            } else {
+                directContactCreationInProgress = false
+                clearPendingDirectContact()
+                clearVoiceDialogue()
+                auraScreen.hideDirectContactCreationConfirmation()
+                renderState(AssistantUiState.Error("Contacts permission was denied. Aura did not create the contact."))
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -173,6 +191,8 @@ class MainActivity : AppCompatActivity() {
             onCancelSms = { cancelPendingSms() },
             onConfirmAddContact = { confirmPendingAddContact() },
             onCancelAddContact = { cancelPendingAddContact() },
+            onConfirmDirectContactCreation = { confirmPendingDirectContactCreation() },
+            onCancelDirectContactCreation = { cancelPendingDirectContactCreation() },
             onConfirmReminder = { confirmPendingReminder() },
             onCancelReminder = { cancelPendingReminder() },
             onToggleVoice = { toggleVoice() },
@@ -196,6 +216,7 @@ class MainActivity : AppCompatActivity() {
         callTool = CallTool(this)
         contactLookupTool = ContactLookupTool(this)
         contactEditorTool = ContactEditorTool(this)
+        directContactTool = DirectContactTool(this)
         smsTool = SmsTool(this)
         reminderTool = ReminderTool(this)
 
@@ -308,6 +329,7 @@ class MainActivity : AppCompatActivity() {
                 is VoiceDialogueState.AwaitingMessageConfirmation -> confirmPendingMessage()
                 is VoiceDialogueState.AwaitingSmsConfirmation -> confirmPendingSms()
                 is VoiceDialogueState.AwaitingAddContactConfirmation -> confirmPendingAddContact()
+                is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> confirmPendingDirectContactCreation()
                 is VoiceDialogueState.AwaitingReminderConfirmation -> confirmPendingReminder()
                 else -> repeatDialoguePrompt("Say first, second, third, fourth, or fifth.")
             }
@@ -450,6 +472,7 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingSmsConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageContactChoice -> state.prompt
         is VoiceDialogueState.AwaitingAddContactConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingReminderConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageRecipient -> state.prompt
         is VoiceDialogueState.AwaitingMessageBody -> state.prompt
@@ -464,6 +487,7 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingMessageConfirmation -> cancelPendingMessage()
             is VoiceDialogueState.AwaitingSmsConfirmation -> cancelPendingSms()
             is VoiceDialogueState.AwaitingAddContactConfirmation -> cancelPendingAddContact()
+            is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> cancelPendingDirectContactCreation()
             is VoiceDialogueState.AwaitingReminderConfirmation -> cancelPendingReminder()
             is VoiceDialogueState.AwaitingContactChoice -> {
                 pendingContactChoices = emptyList()
@@ -521,6 +545,7 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideMessageConfirmation()
         auraScreen.hideSmsConfirmation()
         auraScreen.hideAddContactConfirmation()
+        auraScreen.hideDirectContactCreationConfirmation()
         auraScreen.hideReminderConfirmation()
         pendingAppChoices = emptyList()
         pendingContactChoices = emptyList()
@@ -572,6 +597,10 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.clearCommandInput()
                 requestAddContactConfirmation(command.displayName, command.phoneNumber)
             }
+            is AuraCommand.CreateContactDirect -> {
+                auraScreen.clearCommandInput()
+                requestDirectContactCreationConfirmation(command.displayName, command.phoneNumber)
+            }
             is AuraCommand.CreateReminder -> {
                 auraScreen.clearCommandInput()
                 requestReminderConfirmation(command.request)
@@ -593,6 +622,10 @@ class MainActivity : AppCompatActivity() {
                 findAndOpenLaunchableApp(app)
                 return
             }
+        }
+        if (command.startsWith("add contact") || command.startsWith("create contact") || command.startsWith("new contact")) {
+            renderState(AssistantUiState.Error("To create a contact, provide a name and phone number, for example: add contact Alice number +234 812 345 6789."))
+            return
         }
         renderState(AssistantUiState.Error("I do not support that command yet. Try “send a message”, “add contact John 08012345678”, “open WhatsApp”, “call John”, or “set alarm for 7 AM.”"))
     }
@@ -983,6 +1016,65 @@ class MainActivity : AppCompatActivity() {
     private fun clearPendingAddContact() {
         pendingNewContactName = null
         pendingNewContactPhoneNumber = null
+    }
+
+    private fun requestDirectContactCreationConfirmation(name: String, number: String) {
+        pendingDirectContactName = name
+        pendingDirectContactPhoneNumber = number
+        val prompt = "Create this contact? Name: $name. Number: $number. Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingDirectContactCreationConfirmation(prompt)
+        auraScreen.showDirectContactCreationConfirmation("Create this contact?\n\nName: $name\nNumber: $number\n\nSay yes or no.")
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun confirmPendingDirectContactCreation() {
+        if (directContactCreationInProgress) return
+        val name = pendingDirectContactName
+        val number = pendingDirectContactPhoneNumber
+        if (name.isNullOrBlank() || number.isNullOrBlank()) {
+            clearPendingDirectContact()
+            clearVoiceDialogue()
+            renderState(AssistantUiState.Error("There is no pending contact to create."))
+            return
+        }
+
+        directContactCreationInProgress = true
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.WRITE_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (granted) createConfirmedDirectContact() else writeContactsPermissionLauncher.launch(Manifest.permission.WRITE_CONTACTS)
+    }
+
+    private fun createConfirmedDirectContact() {
+        val name = pendingDirectContactName
+        val number = pendingDirectContactPhoneNumber
+        if (name.isNullOrBlank() || number.isNullOrBlank()) {
+            directContactCreationInProgress = false
+            clearVoiceDialogue()
+            auraScreen.hideDirectContactCreationConfirmation()
+            renderState(AssistantUiState.Error("There is no pending contact to create."))
+            return
+        }
+
+        auraScreen.hideDirectContactCreationConfirmation()
+        clearPendingDirectContact()
+        clearVoiceDialogue()
+        when (val result = directContactTool.insertContact(name, number)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+        directContactCreationInProgress = false
+    }
+
+    private fun cancelPendingDirectContactCreation() {
+        directContactCreationInProgress = false
+        auraScreen.hideDirectContactCreationConfirmation()
+        clearPendingDirectContact()
+        clearVoiceDialogue()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun clearPendingDirectContact() {
+        pendingDirectContactName = null
+        pendingDirectContactPhoneNumber = null
     }
 
     private fun handleSelectedContact(match: ContactMatch) {

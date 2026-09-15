@@ -26,21 +26,15 @@ class CommandRouter {
                 AuraCommand.CloseAura
             }
 
-            startsWithAny(
-                command,
-                "add contact ",
-                "add contacts ",
-                "add a contact ",
-                "add new contact ",
-                "create contact ",
-                "create contacts ",
-                "create a contact ",
-                "create new contact ",
-                "save contact ",
-                "save contacts ",
-                "save a contact ",
-                "save new contact "
-            ) -> {
+            startsWithAny(command, "create contact ", "create contacts ", "create a contact ", "create new contact ", "new contact ", "new contacts ") -> {
+                parseDirectContactCommand(command)
+            }
+
+            startsWithAny(command, "add contact ", "add contacts ", "add a contact ", "add new contact ") -> {
+                if (command.contains(" number ")) parseDirectContactCommand(command) else parseAddContactCommand(command)
+            }
+
+            startsWithAny(command, "save contact ", "save contacts ", "save a contact ", "save new contact ") -> {
                 parseAddContactCommand(command)
             }
 
@@ -243,6 +237,37 @@ class CommandRouter {
         }
 
         return AuraCommand.AddContact(
+            displayName = displayName,
+            phoneNumber = phoneNumber
+        )
+    }
+
+    private fun parseDirectContactCommand(command: String): AuraCommand {
+        val content = command
+            .replaceFirst(
+                Regex("^(add|create|new)\\s+(?:a\\s+|new\\s+)?contacts?\\s+"),
+                ""
+            )
+            .trim()
+
+        val numberMarkerIndex = content.lastIndexOf(" number ")
+        val contentWithoutMarker = if (numberMarkerIndex >= 0) {
+            content.removeRange(numberMarkerIndex, numberMarkerIndex + " number ".length).trim()
+        } else {
+            content
+        }
+
+        val match = Regex("^(.+?)\\s+([+]?\\d[\\d\\s]*)$").find(contentWithoutMarker)
+            ?: return AuraCommand.Unsupported
+
+        val displayName = match.groupValues[1].trim()
+        val phoneNumber = match.groupValues[2].trim().replace(Regex("\\s+"), " ")
+
+        if (displayName.isBlank() || phoneNumber.isBlank()) {
+            return AuraCommand.Unsupported
+        }
+
+        return AuraCommand.CreateContactDirect(
             displayName = displayName,
             phoneNumber = phoneNumber
         )

@@ -47,6 +47,11 @@ sealed interface AuraCommand {
         val phoneNumber: String
     ) : AuraCommand
 
+    data class CreateContactDirect(
+        val displayName: String,
+        val phoneNumber: String
+    ) : AuraCommand
+
     data object Empty : AuraCommand
 
     data object Unsupported : AuraCommand

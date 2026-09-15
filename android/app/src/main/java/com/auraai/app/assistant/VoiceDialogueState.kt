@@ -43,6 +43,10 @@ sealed interface VoiceDialogueState {
         val prompt: String
     ) : VoiceDialogueState
 
+    data class AwaitingDirectContactCreationConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
+
     data class AwaitingMessageRecipient(
         val prompt: String
     ) : VoiceDialogueState
