@@ -32,8 +32,10 @@ class AuraScreen(
     onCancelAddContact: () -> Unit,
     onConfirmDirectContactCreation: () -> Unit,
     onCancelDirectContactCreation: () -> Unit,
-    onConfirmReminder: () -> Unit,
+        onConfirmReminder: () -> Unit,
     onCancelReminder: () -> Unit,
+    onConfirmUsageAccess: () -> Unit,
+    onCancelUsageAccess: () -> Unit,
     onToggleVoice: () -> Unit,
     onStartVoiceInput: () -> Unit,
     private val onAppSelected: (LaunchableApp) -> Unit,
@@ -51,6 +53,29 @@ class AuraScreen(
         textSize = 18f
         gravity = Gravity.CENTER
         setPadding(24, 24, 24, 24)
+    }
+
+    private val usageAccessConfirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val confirmUsageAccessButton = Button(context).apply {
+        text = "Open Settings"
+        visibility = View.GONE
+        setOnClickListener {
+            onConfirmUsageAccess()
+        }
+    }
+
+    private val cancelUsageAccessButton = Button(context).apply {
+        text = "Cancel"
+        visibility = View.GONE
+        setOnClickListener {
+            onCancelUsageAccess()
+        }
     }
 
     private val alarmConfirmationText = TextView(context).apply {
@@ -435,12 +460,38 @@ class AuraScreen(
             )
         )
 
-        addView(
+                addView(
             contactChoiceContainer,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
+        )
+
+        addView(
+            usageAccessConfirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmUsageAccessButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelUsageAccessButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
         )
 
         addView(
@@ -780,6 +831,23 @@ class AuraScreen(
         contactChoiceTitle.visibility = View.GONE
         contactChoiceContainer.visibility = View.GONE
         contactChoiceContainer.removeAllViews()
+    }
+
+    fun showUsageAccessConfirmation(message: String) {
+        usageAccessConfirmationText.text = message
+        usageAccessConfirmationText.visibility = View.VISIBLE
+        confirmUsageAccessButton.visibility = View.VISIBLE
+        cancelUsageAccessButton.visibility = View.VISIBLE
+
+        rootView.post {
+            rootView.smoothScrollTo(0, usageAccessConfirmationText.top)
+        }
+    }
+
+    fun hideUsageAccessConfirmation() {
+        usageAccessConfirmationText.visibility = View.GONE
+        confirmUsageAccessButton.visibility = View.GONE
+        cancelUsageAccessButton.visibility = View.GONE
     }
 
     fun showAlarmConfirmation(message: String) {

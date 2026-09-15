@@ -47,9 +47,18 @@ sealed interface AuraCommand {
         val phoneNumber: String
     ) : AuraCommand
 
-    data class CreateContactDirect(
+        data class CreateContactDirect(
         val displayName: String,
         val phoneNumber: String
+    ) : AuraCommand
+
+    data class ScreenTimeQuery(
+        val appName: String?,
+        val isWeekly: Boolean
+    ) : AuraCommand
+
+    data class TopAppsQuery(
+        val isWeekly: Boolean
     ) : AuraCommand
 
     data object Empty : AuraCommand

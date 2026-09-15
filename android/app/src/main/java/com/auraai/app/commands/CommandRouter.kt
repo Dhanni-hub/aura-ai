@@ -102,7 +102,7 @@ class CommandRouter {
                 parseDialCommand(command)
             }
 
-            startsWithAny(
+                        startsWithAny(
                 command,
                 "text ",
                 "text my ",
@@ -118,11 +118,44 @@ class CommandRouter {
                 parseMessageCommand(command)
             }
 
+            startsWithAny(
+                command,
+                "how long did i use ",
+                "how much time did i spend on ",
+                "screen time for ",
+                "show my screen time for "
+            ) -> {
+                parseScreenTimeCommand(command)
+            }
+
+            startsWithAny(
+                command,
+                "which apps did i use most ",
+                "what are my top apps "
+            ) -> {
+                parseTopAppsCommand(command)
+            }
+
             else -> {
                 AuraCommand.Unsupported
             }
         }
     }
+
+    private fun parseScreenTimeCommand(command: String): AuraCommand {
+        val isWeekly = command.contains("week")
+        val appName = command
+            .replace(Regex("^(how long did i use|how much time did i spend on|screen time for|show my screen time for)\\s+"), "")
+            .replace(Regex("\\s+(today|this week)$"), "")
+            .trim()
+        
+        return AuraCommand.ScreenTimeQuery(if (appName.isNotEmpty()) appName else null, isWeekly)
+    }
+
+    private fun parseTopAppsCommand(command: String): AuraCommand {
+        return AuraCommand.TopAppsQuery(command.contains("week"))
+    }
+
 
     private fun parseReminderCommand(
         command: String

@@ -20,6 +20,7 @@ import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
 import com.auraai.app.tools.apps.AppManagementTool
 import com.auraai.app.tools.apps.LaunchableApp
+import com.auraai.app.tools.apps.ScreenTimeTool
 import com.auraai.app.tools.apps.SupportedApps
 import com.auraai.app.tools.calls.CallTool
 import com.auraai.app.tools.contacts.ContactEditorTool
@@ -44,6 +45,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var flashlightTool: FlashlightTool
     private lateinit var appLaunchTool: AppLaunchTool
     private lateinit var appManagementTool: AppManagementTool
+    private lateinit var screenTimeTool: ScreenTimeTool
     private lateinit var alarmTool: AlarmTool
     private lateinit var callTool: CallTool
     private lateinit var contactLookupTool: ContactLookupTool
@@ -174,7 +176,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        auraScreen = AuraScreen(
+                auraScreen = AuraScreen(
             context = this,
             onTurnOnFlashlight = { requestFlashlightChange(true) },
             onTurnOffFlashlight = { requestFlashlightChange(false) },
@@ -195,6 +197,8 @@ class MainActivity : AppCompatActivity() {
             onCancelDirectContactCreation = { cancelPendingDirectContactCreation() },
             onConfirmReminder = { confirmPendingReminder() },
             onCancelReminder = { cancelPendingReminder() },
+            onConfirmUsageAccess = { openUsageAccessSettings() },
+            onCancelUsageAccess = { cancelPendingUsageAccess() },
             onToggleVoice = { toggleVoice() },
             onStartVoiceInput = { requestVoiceInput() },
             onAppSelected = { app -> handleSelectedApp(app) },
@@ -212,6 +216,7 @@ class MainActivity : AppCompatActivity() {
         )
         appLaunchTool = AppLaunchTool(this)
         appManagementTool = AppManagementTool(this)
+        screenTimeTool = ScreenTimeTool(this)
         alarmTool = AlarmTool(this)
         callTool = CallTool(this)
         contactLookupTool = ContactLookupTool(this)
@@ -474,6 +479,7 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingAddContactConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingReminderConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingUsageAccessConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageRecipient -> state.prompt
         is VoiceDialogueState.AwaitingMessageBody -> state.prompt
         VoiceDialogueState.None -> "There is nothing to repeat."
@@ -489,6 +495,7 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingAddContactConfirmation -> cancelPendingAddContact()
             is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> cancelPendingDirectContactCreation()
             is VoiceDialogueState.AwaitingReminderConfirmation -> cancelPendingReminder()
+            is VoiceDialogueState.AwaitingUsageAccessConfirmation -> cancelPendingUsageAccess()
             is VoiceDialogueState.AwaitingContactChoice -> {
                 pendingContactChoices = emptyList()
                 auraScreen.hideContactChoices()
@@ -542,6 +549,7 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideAppChoices()
         auraScreen.hideContactChoices()
         auraScreen.hideAppManagementConfirmation()
+        auraScreen.hideUsageAccessConfirmation()
         auraScreen.hideMessageConfirmation()
         auraScreen.hideSmsConfirmation()
         auraScreen.hideAddContactConfirmation()
@@ -601,9 +609,17 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.clearCommandInput()
                 requestDirectContactCreationConfirmation(command.displayName, command.phoneNumber)
             }
-            is AuraCommand.CreateReminder -> {
+                        is AuraCommand.CreateReminder -> {
                 auraScreen.clearCommandInput()
                 requestReminderConfirmation(command.request)
+            }
+            is AuraCommand.ScreenTimeQuery -> {
+                auraScreen.clearCommandInput()
+                handleScreenTimeQuery(command)
+            }
+            is AuraCommand.TopAppsQuery -> {
+                auraScreen.clearCommandInput()
+                handleTopAppsQuery(command)
             }
             AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
             is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
@@ -1064,10 +1080,75 @@ class MainActivity : AppCompatActivity() {
         directContactCreationInProgress = false
     }
 
-    private fun cancelPendingDirectContactCreation() {
+        private fun cancelPendingDirectContactCreation() {
         directContactCreationInProgress = false
         auraScreen.hideDirectContactCreationConfirmation()
         clearPendingDirectContact()
+        clearVoiceDialogue()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun handleScreenTimeQuery(query: AuraCommand.ScreenTimeQuery) {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        val appName = query.appName
+        if (appName != null) {
+            val apps = appLaunchTool.findLaunchableApps(appName)
+            if (apps.isEmpty()) {
+                renderState(AssistantUiState.Error("I could not find an app named $appName."))
+            } else if (apps.size == 1) {
+                val time = screenTimeTool.getScreenTimeForApp(apps.first().packageName, query.isWeekly)
+                renderState(AssistantUiState.Success("You used ${apps.first().label} for $time ${if (query.isWeekly) "this week" else "today"}."))
+            } else {
+                val chosen = apps.first()
+                val time = screenTimeTool.getScreenTimeForApp(chosen.packageName, query.isWeekly)
+                renderState(AssistantUiState.Success("You used ${chosen.label} (most likely match) for $time ${if (query.isWeekly) "this week" else "today"}."))
+            }
+        }
+    }
+
+    private fun handleTopAppsQuery(query: AuraCommand.TopAppsQuery) {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        val topApps = screenTimeTool.getTopApps(5)
+        if (topApps.isEmpty()) {
+            renderState(AssistantUiState.Success("No usage data available for today."))
+            return
+        }
+
+        val response = StringBuilder("Your top apps today are:\n")
+        topApps.forEach { (packageName, time) ->
+            val label = appLaunchTool.findLaunchableApps(packageName).firstOrNull()?.label ?: packageName
+            response.append("• $label – ${screenTimeTool.formatDuration(time)}\n")
+        }
+        renderState(AssistantUiState.Success(response.toString().trim()))
+    }
+
+    private fun requestUsageAccessConfirmation() {
+        val prompt = "Aura needs “Usage access” to report screen time. Open settings? Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingUsageAccessConfirmation(prompt)
+        auraScreen.showUsageAccessConfirmation("Aura needs “Usage access” to report screen time. Open settings?")
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun openUsageAccessSettings() {
+        auraScreen.hideUsageAccessConfirmation()
+        clearVoiceDialogue()
+        try {
+            startActivity(screenTimeTool.getUsageAccessIntent())
+        } catch (e: Exception) {
+            renderState(AssistantUiState.Error("Could not open usage access settings."))
+        }
+    }
+
+    private fun cancelPendingUsageAccess() {
+        auraScreen.hideUsageAccessConfirmation()
         clearVoiceDialogue()
         renderState(AssistantUiState.Idle)
     }
