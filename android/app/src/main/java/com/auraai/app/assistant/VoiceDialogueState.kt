@@ -30,6 +30,10 @@ sealed interface VoiceDialogueState {
         val prompt: String
     ) : VoiceDialogueState
 
+    data class AwaitingSmsConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
+
     data class AwaitingMessageContactChoice(
         val prompt: String,
         val choiceCount: Int

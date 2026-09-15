@@ -65,6 +65,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingMessageContactName: String? = null
     private var pendingMessageText: String? = null
     private var pendingMessageContactChoices: List<ContactMatch> = emptyList()
+    private var pendingDirectSmsContactLookup = false
+    private var pendingSmsSendInProgress = false
     private var pendingNewContactName: String? = null
     private var pendingNewContactPhoneNumber: String? = null
     private var voiceDialogueState: VoiceDialogueState = VoiceDialogueState.None
@@ -105,8 +107,10 @@ class MainActivity : AppCompatActivity() {
     private val messageContactsPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val contactName = pendingMessageContactName
+            val directSmsLookup = pendingDirectSmsContactLookup
+            pendingDirectSmsContactLookup = false
             if (granted && contactName != null) {
-                findContactForMessage(contactName)
+                if (directSmsLookup) findContactForSms(contactName) else findContactForMessage(contactName)
             } else {
                 clearPendingMessage()
                 renderState(AssistantUiState.Error("Contacts permission was denied. Aura needs it to find a message recipient by name."))
@@ -136,6 +140,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+    private val smsPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                sendConfirmedSms()
+            } else {
+                pendingSmsSendInProgress = false
+                clearPendingMessage()
+                clearVoiceDialogue()
+                auraScreen.hideSmsConfirmation()
+                renderState(AssistantUiState.Error("SMS permission was denied. Aura did not send the message."))
+            }
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -152,6 +169,8 @@ class MainActivity : AppCompatActivity() {
             onCancelAppManagement = { cancelPendingAppManagement() },
             onConfirmMessage = { confirmPendingMessage() },
             onCancelMessage = { cancelPendingMessage() },
+            onConfirmSms = { confirmPendingSms() },
+            onCancelSms = { cancelPendingSms() },
             onConfirmAddContact = { confirmPendingAddContact() },
             onCancelAddContact = { cancelPendingAddContact() },
             onConfirmReminder = { confirmPendingReminder() },
@@ -287,6 +306,7 @@ class MainActivity : AppCompatActivity() {
                 is VoiceDialogueState.AwaitingCallConfirmation -> confirmPendingCall()
                 is VoiceDialogueState.AwaitingAppManagementConfirmation -> confirmPendingAppManagement()
                 is VoiceDialogueState.AwaitingMessageConfirmation -> confirmPendingMessage()
+                is VoiceDialogueState.AwaitingSmsConfirmation -> confirmPendingSms()
                 is VoiceDialogueState.AwaitingAddContactConfirmation -> confirmPendingAddContact()
                 is VoiceDialogueState.AwaitingReminderConfirmation -> confirmPendingReminder()
                 else -> repeatDialoguePrompt("Say first, second, third, fourth, or fifth.")
@@ -381,7 +401,12 @@ class MainActivity : AppCompatActivity() {
                     auraScreen.hideContactChoices()
                     pendingMessageContactChoices = emptyList()
                     clearVoiceDialogue()
-                    selectContactForMessage(match)
+                    if (pendingDirectSmsContactLookup) {
+                        pendingDirectSmsContactLookup = false
+                        selectContactForSms(match)
+                    } else {
+                        selectContactForMessage(match)
+                    }
                 }
             }
             is VoiceDialogueState.AwaitingAppChoice -> {
@@ -422,6 +447,7 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingAppChoice -> state.prompt
         is VoiceDialogueState.AwaitingAppManagementConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingSmsConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageContactChoice -> state.prompt
         is VoiceDialogueState.AwaitingAddContactConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingReminderConfirmation -> state.prompt
@@ -436,6 +462,7 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingCallConfirmation -> cancelPendingCall()
             is VoiceDialogueState.AwaitingAppManagementConfirmation -> cancelPendingAppManagement()
             is VoiceDialogueState.AwaitingMessageConfirmation -> cancelPendingMessage()
+            is VoiceDialogueState.AwaitingSmsConfirmation -> cancelPendingSms()
             is VoiceDialogueState.AwaitingAddContactConfirmation -> cancelPendingAddContact()
             is VoiceDialogueState.AwaitingReminderConfirmation -> cancelPendingReminder()
             is VoiceDialogueState.AwaitingContactChoice -> {
@@ -492,6 +519,7 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideContactChoices()
         auraScreen.hideAppManagementConfirmation()
         auraScreen.hideMessageConfirmation()
+        auraScreen.hideSmsConfirmation()
         auraScreen.hideAddContactConfirmation()
         auraScreen.hideReminderConfirmation()
         pendingAppChoices = emptyList()
@@ -534,11 +562,11 @@ class MainActivity : AppCompatActivity() {
             }
             is AuraCommand.SendMessageToNumber -> {
                 auraScreen.clearCommandInput()
-                requestMessageConfirmation(command.phoneNumber, null, command.message)
+                requestSmsConfirmation(command.phoneNumber, null, command.message)
             }
             is AuraCommand.SendMessageToContact -> {
                 auraScreen.clearCommandInput()
-                requestMessageContactLookup(command.contactName, command.message)
+                requestSmsContactLookup(command.contactName, command.message)
             }
             is AuraCommand.AddContact -> {
                 auraScreen.clearCommandInput()
@@ -712,10 +740,44 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestMessageContactLookup(contactName: String, message: String) {
+        pendingDirectSmsContactLookup = false
         pendingMessageContactName = contactName
         pendingMessageText = message
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
         if (granted) findContactForMessage(contactName) else messageContactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+    }
+
+    private fun requestSmsContactLookup(contactName: String, message: String) {
+        pendingDirectSmsContactLookup = true
+        pendingMessageContactName = contactName
+        pendingMessageText = message
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (granted) findContactForSms(contactName) else messageContactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+    }
+
+    private fun findContactForSms(contactName: String) {
+        val message = pendingMessageText ?: run {
+            clearPendingMessage()
+            renderState(AssistantUiState.Error("There is no message text to send."))
+            return
+        }
+        renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
+        val matches = contactLookupTool.findPhoneContacts(contactName)
+        when {
+            matches.isEmpty() -> {
+                clearPendingMessage()
+                renderState(AssistantUiState.Error("I could not find a phone contact named $contactName. Opening the SMS draft flow instead."))
+                startGuidedMessage()
+            }
+            matches.size == 1 -> selectContactForSms(matches.first(), message)
+            else -> {
+                pendingMessageContactChoices = matches
+                val prompt = buildContactChoicePrompt(matches, "message")
+                voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
+                auraScreen.showContactChoices(matches)
+                renderDialoguePrompt(prompt)
+            }
+        }
     }
 
     private fun findContactForMessage(contactName: String) {
@@ -772,6 +834,12 @@ class MainActivity : AppCompatActivity() {
         askForMessageBody(match.displayName)
     }
 
+    private fun selectContactForSms(match: ContactMatch, message: String = pendingMessageText.orEmpty()) {
+        pendingMessagePhoneNumber = match.phoneNumber
+        pendingMessageContactName = match.displayName
+        requestSmsConfirmation(match.phoneNumber, match.displayName, message)
+    }
+
     private fun askForMessageBody(recipientDescription: String) {
         val prompt = "What should I say to $recipientDescription?"
         voiceDialogueState = VoiceDialogueState.AwaitingMessageBody(prompt, recipientDescription)
@@ -787,6 +855,62 @@ class MainActivity : AppCompatActivity() {
         voiceDialogueState = VoiceDialogueState.AwaitingMessageConfirmation(prompt)
         auraScreen.showMessageConfirmation("Open SMS draft for $target?\n\nMessage:\n$message")
         renderDialoguePrompt(prompt)
+    }
+
+    private fun requestSmsConfirmation(phoneNumber: String, contactName: String?, message: String) {
+        pendingMessagePhoneNumber = phoneNumber
+        pendingMessageContactName = contactName
+        pendingMessageText = message
+        val target = if (contactName == null) phoneNumber else "$contactName ($phoneNumber)"
+        val prompt = "Send this message to $target? $message Say yes or no."
+        voiceDialogueState = VoiceDialogueState.AwaitingSmsConfirmation(prompt)
+        auraScreen.showSmsConfirmation("Send this message to $target?\n\n$message\n\nSay yes or no.")
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun confirmPendingSms() {
+        if (pendingSmsSendInProgress) return
+        val number = pendingMessagePhoneNumber
+        val message = pendingMessageText
+        if (number.isNullOrBlank() || message.isNullOrBlank()) {
+            clearPendingMessage()
+            clearVoiceDialogue()
+            renderState(AssistantUiState.Error("There is no pending SMS to send."))
+            return
+        }
+
+        pendingSmsSendInProgress = true
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        if (granted) sendConfirmedSms() else smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
+    }
+
+    private fun sendConfirmedSms() {
+        val number = pendingMessagePhoneNumber
+        val message = pendingMessageText
+        if (number.isNullOrBlank() || message.isNullOrBlank()) {
+            pendingSmsSendInProgress = false
+            clearVoiceDialogue()
+            auraScreen.hideSmsConfirmation()
+            renderState(AssistantUiState.Error("There is no pending SMS to send."))
+            return
+        }
+
+        auraScreen.hideSmsConfirmation()
+        clearPendingMessage()
+        clearVoiceDialogue()
+        when (val result = smsTool.sendSms(number, message)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+        pendingSmsSendInProgress = false
+    }
+
+    private fun cancelPendingSms() {
+        pendingSmsSendInProgress = false
+        auraScreen.hideSmsConfirmation()
+        clearPendingMessage()
+        clearVoiceDialogue()
+        renderState(AssistantUiState.Idle)
     }
 
     private fun confirmPendingMessage() {
@@ -815,6 +939,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearPendingMessage() {
+        pendingDirectSmsContactLookup = false
         pendingMessagePhoneNumber = null
         pendingMessageContactName = null
         pendingMessageText = null
@@ -866,7 +991,12 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.hideContactChoices()
                 pendingMessageContactChoices = emptyList()
                 clearVoiceDialogue()
-                selectContactForMessage(match)
+                if (pendingDirectSmsContactLookup) {
+                    pendingDirectSmsContactLookup = false
+                    selectContactForSms(match)
+                } else {
+                    selectContactForMessage(match)
+                }
             }
             else -> {
                 auraScreen.hideContactChoices()

@@ -26,6 +26,8 @@ class AuraScreen(
     onCancelAppManagement: () -> Unit,
     onConfirmMessage: () -> Unit,
     onCancelMessage: () -> Unit,
+    onConfirmSms: () -> Unit,
+    onCancelSms: () -> Unit,
     onConfirmAddContact: () -> Unit,
     onCancelAddContact: () -> Unit,
     onConfirmReminder: () -> Unit,
@@ -138,6 +140,29 @@ class AuraScreen(
         visibility = View.GONE
         setOnClickListener {
             onCancelMessage()
+        }
+    }
+
+    private val smsConfirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setPadding(16, 20, 16, 8)
+    }
+
+    private val confirmSmsButton = Button(context).apply {
+        text = "Send Message"
+        visibility = View.GONE
+        setOnClickListener {
+            onConfirmSms()
+        }
+    }
+
+    private val cancelSmsButton = Button(context).apply {
+        text = "Cancel"
+        visibility = View.GONE
+        setOnClickListener {
+            onCancelSms()
         }
     }
 
@@ -498,6 +523,32 @@ class AuraScreen(
         )
 
         addView(
+            smsConfirmationText,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            confirmSmsButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+
+        addView(
+            cancelSmsButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = 8
+            }
+        )
+
+        addView(
             addContactConfirmationText,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -749,6 +800,23 @@ class AuraScreen(
         messageConfirmationText.visibility = View.GONE
         confirmMessageButton.visibility = View.GONE
         cancelMessageButton.visibility = View.GONE
+    }
+
+    fun showSmsConfirmation(message: String) {
+        smsConfirmationText.text = message
+        smsConfirmationText.visibility = View.VISIBLE
+        confirmSmsButton.visibility = View.VISIBLE
+        cancelSmsButton.visibility = View.VISIBLE
+
+        rootView.post {
+            rootView.smoothScrollTo(0, smsConfirmationText.top)
+        }
+    }
+
+    fun hideSmsConfirmation() {
+        smsConfirmationText.visibility = View.GONE
+        confirmSmsButton.visibility = View.GONE
+        cancelSmsButton.visibility = View.GONE
     }
 
     fun showAddContactConfirmation(message: String) {
