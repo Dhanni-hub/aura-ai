@@ -22,6 +22,22 @@ class CommandRouter {
                 AuraCommand.TurnFlashlightOff
             }
 
+            isRadioCommand(command) -> {
+                parseRadioCommand(command)
+            }
+
+            isSettingsCommand(command) -> {
+                parseSettingsCommand(command)
+            }
+
+            startsWithAny(command, "go to ") -> {
+                AuraCommand.OpenUrl(normalizeUrl(command.removePrefix("go to ").trim()))
+            }
+
+            isUrlOpenCommand(command) -> {
+                AuraCommand.OpenUrl(normalizeUrl(command.removePrefix("open ").trim()))
+            }
+
             isCloseAuraCommand(command) -> {
                 AuraCommand.CloseAura
             }
@@ -175,9 +191,69 @@ class CommandRouter {
     private fun normalizeInput(input: String): String {
         return input
             .lowercase(Locale.US)
-            .replace(Regex("[^a-z0-9+:'\\s]"), " ")
+            .replace(Regex("[^a-z0-9+:/?&=#%._'\\s-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    private fun isRadioCommand(command: String): Boolean {
+        return Regex("^(turn|switch) (on|off) (bluetooth|wifi|wi-fi|mobile data|airplane mode)$").matches(command) ||
+            Regex("^(enable|disable) (bluetooth|wifi|wi-fi|mobile data|airplane mode)$").matches(command)
+    }
+
+    private fun parseRadioCommand(command: String): AuraCommand {
+        val match = Regex("^(?:turn|switch) (on|off) (bluetooth|wifi|wi-fi|mobile data|airplane mode)$").find(command)
+            ?: Regex("^(enable|disable) (bluetooth|wifi|wi-fi|mobile data|airplane mode)$").find(command)
+            ?: return AuraCommand.Unsupported
+        val rawAction = match.groupValues[1]
+        val target = match.groupValues[2].replace("wi-fi", "wifi")
+        val action = if (rawAction == "enable") "on" else if (rawAction == "disable") "off" else rawAction
+        return AuraCommand.ToggleRadio(target, action)
+    }
+
+    private fun isSettingsCommand(command: String): Boolean {
+        return command in setOf(
+            "open wifi settings", "open wi-fi settings", "open bluetooth settings",
+            "open location settings", "open battery settings", "open language settings",
+            "open mobile data settings", "open network settings", "open airplane mode settings",
+            "open wireless settings"
+        ) || command.startsWith("open app info for ")
+    }
+
+    private fun isUrlOpenCommand(command: String): Boolean {
+        if (!command.startsWith("open ")) return false
+        val target = command.removePrefix("open ").trim()
+        return target.startsWith("http://") || target.startsWith("https://") ||
+            target.contains(".") || target in setOf("google", "youtube", "wikipedia")
+    }
+
+    private fun parseSettingsCommand(command: String): AuraCommand {
+        if (command.startsWith("open app info for ")) {
+            return AuraCommand.OpenSettings("app_info:${command.removePrefix("open app info for ").trim()}")
+        }
+        val screen = when {
+            command.contains("wifi") || command.contains("wi-fi") -> "wifi"
+            command.contains("bluetooth") -> "bluetooth"
+            command.contains("location") -> "location"
+            command.contains("battery") -> "battery"
+            command.contains("language") -> "language"
+            command.contains("mobile data") -> "mobile_data"
+            command.contains("airplane") -> "airplane"
+            else -> "network"
+        }
+        return AuraCommand.OpenSettings(screen)
+    }
+
+    private fun normalizeUrl(target: String): String {
+        val trimmed = target.trim()
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        val knownDomain = when (trimmed) {
+            "youtube" -> "youtube.com"
+            "wikipedia" -> "wikipedia.org"
+            "google" -> "google.com"
+            else -> trimmed
+        }
+        return "https://$knownDomain"
     }
 
     private fun isFlashlightOnCommand(command: String): Boolean {

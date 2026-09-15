@@ -61,6 +61,19 @@ sealed interface AuraCommand {
         val isWeekly: Boolean
     ) : AuraCommand
 
+    data class OpenUrl(
+        val url: String
+    ) : AuraCommand
+
+    data class OpenSettings(
+        val screen: String
+    ) : AuraCommand
+
+    data class ToggleRadio(
+        val target: String,
+        val action: String
+    ) : AuraCommand
+
     data object Empty : AuraCommand
 
     data object Unsupported : AuraCommand

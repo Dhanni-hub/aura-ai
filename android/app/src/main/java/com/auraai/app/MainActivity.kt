@@ -2,6 +2,7 @@
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -16,6 +17,7 @@ import com.auraai.app.commands.CommandRouter
 import com.auraai.app.commands.ReminderRequest
 import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.tools.ToolResult
+import com.auraai.app.tools.SystemIntentTool
 import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
 import com.auraai.app.tools.apps.AppManagementTool
@@ -51,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var contactLookupTool: ContactLookupTool
     private lateinit var contactEditorTool: ContactEditorTool
     private lateinit var directContactTool: DirectContactTool
+    private lateinit var systemIntentTool: SystemIntentTool
     private lateinit var smsTool: SmsTool
     private lateinit var reminderTool: ReminderTool
     private lateinit var speechTool: SpeechTool
@@ -222,6 +225,7 @@ class MainActivity : AppCompatActivity() {
         contactLookupTool = ContactLookupTool(this)
         contactEditorTool = ContactEditorTool(this)
         directContactTool = DirectContactTool(this)
+        systemIntentTool = SystemIntentTool(this)
         smsTool = SmsTool(this)
         reminderTool = ReminderTool(this)
 
@@ -573,6 +577,18 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.clearCommandInput()
                 runOpenAppCommand(command.appAlias)
             }
+            is AuraCommand.OpenUrl -> {
+                auraScreen.clearCommandInput()
+                openUrlCommand(command.url)
+            }
+            is AuraCommand.OpenSettings -> {
+                auraScreen.clearCommandInput()
+                openSettingsCommand(command.screen)
+            }
+            is AuraCommand.ToggleRadio -> {
+                auraScreen.clearCommandInput()
+                openRadioSettings(command.target, command.action)
+            }
             is AuraCommand.ManageApp -> {
                 auraScreen.clearCommandInput()
                 requestAppManagement(command.appAlias)
@@ -644,6 +660,42 @@ class MainActivity : AppCompatActivity() {
             return
         }
         renderState(AssistantUiState.Error("I do not support that command yet. Try “send a message”, “add contact John 08012345678”, “open WhatsApp”, “call John”, or “set alarm for 7 AM.”"))
+    }
+
+    private fun openUrlCommand(url: String) {
+        renderState(AssistantUiState.Processing("Opening ${Uri.parse(url).host ?: "the website"}..."))
+        when (val result = systemIntentTool.openUrl(url)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun openSettingsCommand(screen: String) {
+        renderState(AssistantUiState.Processing("Opening settings..."))
+        when (val result = systemIntentTool.openSettings(screen)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun openRadioSettings(target: String, action: String) {
+        val settingsScreen = when (target) {
+            "bluetooth" -> "bluetooth"
+            "wifi" -> "wifi"
+            "mobile data" -> "mobile_data"
+            else -> "airplane"
+        }
+        val instruction = when (target) {
+            "bluetooth" -> "Opening Bluetooth settings. Turn Bluetooth $action here."
+            "wifi" -> "Opening Wi-Fi settings. Turn Wi-Fi $action here."
+            "mobile data" -> "Opening network settings. Turn mobile data $action here."
+            else -> "Opening Airplane mode settings. Turn Airplane mode $action here."
+        }
+        renderState(AssistantUiState.Processing(instruction))
+        when (val result = systemIntentTool.openSettings(settingsScreen)) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(instruction))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
     }
 
     private fun startGuidedMessage() {
