@@ -14,6 +14,10 @@ class CommandRouter {
         }
 
         return when {
+            command.startsWith("remind me if i use ") || command.contains("spend more than") || command.startsWith("limit my ") -> {
+                parseUsageLimitCommand(command) ?: AuraCommand.Unsupported
+            }
+
             isFlashlightOnCommand(command) -> {
                 AuraCommand.TurnFlashlightOn
             }
@@ -655,5 +659,40 @@ class CommandRouter {
         return prefixes.any { prefix ->
             value.startsWith(prefix)
         }
+    }
+
+    private fun parseUsageLimitCommand(command: String): AuraCommand? {
+        val p1 = Regex("remind me if i use (.+?) for more than (\\d+)\\s*(minute|minutes|hour|hours) today")
+        val p2 = Regex("if i spend more than (\\d+)\\s*(minute|minutes|hour|hours) on (.+?) today remind me")
+        val p3 = Regex("limit my (.+?) time to (\\d+)\\s*(minute|minutes|hour|hours) today and remind me")
+
+        val m1 = p1.matchEntire(command)
+        if (m1 != null) {
+            val appName = m1.groupValues[1].trim()
+            val value = m1.groupValues[2].toIntOrNull() ?: return null
+            val unit = m1.groupValues[3]
+            val minutes = if (unit.startsWith("hour")) value * 60 else value
+            return AuraCommand.SetUsageLimit(appName, minutes)
+        }
+
+        val m2 = p2.matchEntire(command)
+        if (m2 != null) {
+            val value = m2.groupValues[1].toIntOrNull() ?: return null
+            val unit = m2.groupValues[2]
+            val appName = m2.groupValues[3].trim()
+            val minutes = if (unit.startsWith("hour")) value * 60 else value
+            return AuraCommand.SetUsageLimit(appName, minutes)
+        }
+
+        val m3 = p3.matchEntire(command)
+        if (m3 != null) {
+            val appName = m3.groupValues[1].trim()
+            val value = m3.groupValues[2].toIntOrNull() ?: return null
+            val unit = m3.groupValues[3]
+            val minutes = if (unit.startsWith("hour")) value * 60 else value
+            return AuraCommand.SetUsageLimit(appName, minutes)
+        }
+
+        return null
     }
 }

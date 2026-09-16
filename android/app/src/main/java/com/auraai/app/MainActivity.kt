@@ -24,6 +24,8 @@ import com.auraai.app.tools.apps.AppManagementTool
 import com.auraai.app.tools.apps.LaunchableApp
 import com.auraai.app.tools.apps.ScreenTimeTool
 import com.auraai.app.tools.apps.SupportedApps
+import com.auraai.app.tools.apps.UsageLimitTool
+import com.auraai.app.tools.apps.UsageLimitRule
 import com.auraai.app.tools.calls.CallTool
 import com.auraai.app.tools.contacts.ContactEditorTool
 import com.auraai.app.tools.contacts.ContactLookupTool
@@ -35,7 +37,9 @@ import com.auraai.app.tools.reminders.ReminderTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.ui.AuraScreen
+import java.time.LocalDate
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
@@ -48,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var appLaunchTool: AppLaunchTool
     private lateinit var appManagementTool: AppManagementTool
     private lateinit var screenTimeTool: ScreenTimeTool
+    private lateinit var usageLimitTool: UsageLimitTool
     private lateinit var alarmTool: AlarmTool
     private lateinit var callTool: CallTool
     private lateinit var contactLookupTool: ContactLookupTool
@@ -220,6 +225,7 @@ class MainActivity : AppCompatActivity() {
         appLaunchTool = AppLaunchTool(this)
         appManagementTool = AppManagementTool(this)
         screenTimeTool = ScreenTimeTool(this)
+        usageLimitTool = UsageLimitTool(this)
         alarmTool = AlarmTool(this)
         callTool = CallTool(this)
         contactLookupTool = ContactLookupTool(this)
@@ -274,6 +280,7 @@ class MainActivity : AppCompatActivity() {
 
         setContentView(auraScreen.rootView)
         renderState(AssistantUiState.Idle)
+        checkUsageLimits()
     }
 
     override fun onDestroy() {
@@ -649,9 +656,14 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.clearCommandInput()
                 handleSocialMediaComparisonQuery()
             }
+            is AuraCommand.SetUsageLimit -> {
+                auraScreen.clearCommandInput()
+                handleSetUsageLimitCommand(command)
+            }
             AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
             is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
         }
+        checkUsageLimits()
     }
 
     private fun handleUnsupportedCommand(input: String) {
@@ -1486,6 +1498,57 @@ class MainActivity : AppCompatActivity() {
     private fun normalizeContactName(name: String): String = name.lowercase(Locale.US).replace(Regex("\\s+"), " ").trim()
 
     private fun normalizeAppName(name: String): String = name.lowercase(Locale.US).replace(Regex("[^a-z0-9\\s]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun handleSetUsageLimitCommand(query: AuraCommand.SetUsageLimit) {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        val apps = appLaunchTool.findLaunchableApps(query.appName)
+        if (apps.isEmpty()) {
+            renderState(AssistantUiState.Error("I could not find an installed app named ${query.appName}."))
+            return
+        }
+
+        val chosen = apps.first()
+        val todayStr = LocalDate.now().toString()
+        val rule = UsageLimitRule(
+            packageName = chosen.packageName,
+            appLabel = chosen.label,
+            thresholdMinutes = query.thresholdMinutes,
+            date = todayStr,
+            remindedFlag = false
+        )
+        usageLimitTool.saveRule(rule)
+
+        val qualifier = if (apps.size > 1) " (most likely match)" else ""
+        renderState(AssistantUiState.Success("I've set a limit of ${query.thresholdMinutes} minutes for ${chosen.label}$qualifier today. I will remind you if you exceed it."))
+        
+        checkUsageLimits()
+    }
+
+    private fun checkUsageLimits() {
+        if (!screenTimeTool.isUsageAccessEnabled()) return
+
+        val todayStr = LocalDate.now().toString()
+        val rules = usageLimitTool.getAllRules().filter { it.date == todayStr && !it.remindedFlag }
+        if (rules.isEmpty()) return
+
+        val summaries = screenTimeTool.getUsageSummary(false)
+        for (rule in rules) {
+            val summary = summaries.firstOrNull { it.packageName == rule.packageName }
+            val totalTimeMs = summary?.totalTimeInForeground ?: 0L
+            val currentMinutes = TimeUnit.MILLISECONDS.toMinutes(totalTimeMs)
+            if (currentMinutes > rule.thresholdMinutes) {
+                usageLimitTool.updateRuleReminded(rule.packageName, todayStr)
+                runOnUiThread {
+                    renderState(AssistantUiState.Success("You’ve used ${rule.appLabel} for $currentMinutes minutes today. Your limit was ${rule.thresholdMinutes} minutes."))
+                }
+                break
+            }
+        }
+    }
 
     private fun renderDialoguePrompt(message: String) {
         shouldAutoListen = true

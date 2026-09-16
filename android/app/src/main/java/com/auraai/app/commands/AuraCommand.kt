@@ -85,6 +85,11 @@ sealed interface AuraCommand {
         val action: String
     ) : AuraCommand
 
+    data class SetUsageLimit(
+        val appName: String,
+        val thresholdMinutes: Int
+    ) : AuraCommand
+
     data object Empty : AuraCommand
 
     data object Unsupported : AuraCommand
