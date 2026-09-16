@@ -637,6 +637,18 @@ class MainActivity : AppCompatActivity() {
                 auraScreen.clearCommandInput()
                 handleTopAppsQuery(command)
             }
+            is AuraCommand.ScreenTimeSummaryQuery -> {
+                auraScreen.clearCommandInput()
+                handleScreenTimeSummaryQuery(command)
+            }
+            is AuraCommand.AppLaunchCountQuery -> {
+                auraScreen.clearCommandInput()
+                handleAppLaunchCountQuery(command)
+            }
+            AuraCommand.SocialMediaComparisonQuery -> {
+                auraScreen.clearCommandInput()
+                handleSocialMediaComparisonQuery()
+            }
             AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
             is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
         }
@@ -1159,6 +1171,8 @@ class MainActivity : AppCompatActivity() {
                 val time = screenTimeTool.getScreenTimeForApp(chosen.packageName, query.isWeekly)
                 renderState(AssistantUiState.Success("You used ${chosen.label} (most likely match) for $time ${if (query.isWeekly) "this week" else "today"}."))
             }
+        } else {
+            handleScreenTimeSummaryQuery(AuraCommand.ScreenTimeSummaryQuery(query.isWeekly))
         }
     }
 
@@ -1168,18 +1182,87 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val topApps = screenTimeTool.getTopApps(5)
+        val topApps = screenTimeTool.getTopApps(5, query.isWeekly)
         if (topApps.isEmpty()) {
-            renderState(AssistantUiState.Success("No usage data available for today."))
+            renderState(AssistantUiState.Success("No usage data available for ${if (query.isWeekly) "this week" else "today"}."))
             return
         }
 
-        val response = StringBuilder("Your top apps today are:\n")
-        topApps.forEach { (packageName, time) ->
-            val label = appLaunchTool.findLaunchableApps(packageName).firstOrNull()?.label ?: packageName
-            response.append("• $label – ${screenTimeTool.formatDuration(time)}\n")
+        val window = if (query.isWeekly) "this week" else "today"
+        val response = StringBuilder("Your top apps $window are:\n")
+        topApps.forEach { app ->
+            val label = screenTimeTool.getApplicationLabel(app.packageName)
+            response.append("• $label – ${screenTimeTool.formatDuration(app.totalTimeInForeground)}\n")
         }
         renderState(AssistantUiState.Success(response.toString().trim()))
+    }
+
+    private fun handleScreenTimeSummaryQuery(query: AuraCommand.ScreenTimeSummaryQuery) {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        val summaries = screenTimeTool.getUsageSummary(query.isWeekly)
+        val totalTime = summaries.sumOf { it.totalTimeInForeground }
+        if (totalTime <= 0L) {
+            renderState(AssistantUiState.Success("No screen-time data is available for ${if (query.isWeekly) "this week" else "today"} yet."))
+            return
+        }
+
+        val window = if (query.isWeekly) "this week" else "today"
+        val response = StringBuilder("You used your phone for ${screenTimeTool.formatDuration(totalTime)} $window.\n")
+        response.append("Your top apps $window are:\n")
+        summaries
+            .sortedByDescending { it.totalTimeInForeground }
+            .take(5)
+            .forEach { app ->
+                response.append("• ${screenTimeTool.getApplicationLabel(app.packageName)} – ${screenTimeTool.formatDuration(app.totalTimeInForeground)}\n")
+            }
+        renderState(AssistantUiState.Success(response.toString().trim()))
+    }
+
+    private fun handleAppLaunchCountQuery(query: AuraCommand.AppLaunchCountQuery) {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        val matches = appLaunchTool.findLaunchableApps(query.appName)
+        if (matches.isEmpty()) {
+            renderState(AssistantUiState.Error("I could not find an installed app named ${query.appName}."))
+            return
+        }
+
+        val chosen = matches.first()
+        val summary = screenTimeTool.getUsageSummary(query.isWeekly)
+            .firstOrNull { it.packageName == chosen.packageName }
+        val count = summary?.launchCount ?: 0
+        val window = if (query.isWeekly) "this week" else "today"
+        val qualifier = if (matches.size > 1) " (most likely match)" else ""
+        renderState(AssistantUiState.Success("You opened ${chosen.label}$qualifier $count ${if (count == 1) "time" else "times"} $window."))
+    }
+
+    private fun handleSocialMediaComparisonQuery() {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        val socialPackages = setOf(
+            "com.instagram.android",
+            "com.facebook.katana",
+            "com.zhiliaoapp.musically",
+            "com.twitter.android",
+            "com.x.android"
+        )
+        val today = screenTimeTool.getUsageSummary(false)
+            .filter { it.packageName in socialPackages }
+            .sumOf { it.totalTimeInForeground }
+        val week = screenTimeTool.getUsageSummary(true)
+            .filter { it.packageName in socialPackages }
+            .sumOf { it.totalTimeInForeground }
+        renderState(AssistantUiState.Success("Today you used social media apps for ${screenTimeTool.formatDuration(today)}. This week so far, ${screenTimeTool.formatDuration(week)}."))
     }
 
     private fun requestUsageAccessConfirmation() {

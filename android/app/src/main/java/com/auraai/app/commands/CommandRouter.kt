@@ -144,6 +144,29 @@ class CommandRouter {
                 parseScreenTimeCommand(command)
             }
 
+            isSocialMediaComparisonCommand(command) -> {
+                AuraCommand.SocialMediaComparisonQuery
+            }
+
+            startsWithAny(
+                command,
+                "how many times did i open ",
+                "how often did i open "
+            ) -> {
+                parseAppLaunchCountCommand(command)
+            }
+
+            startsWithAny(
+                command,
+                "give me a screen time summary",
+                "give me a screen-time summary",
+                "screen time summary",
+                "screen-time summary",
+                "how much screen time"
+            ) -> {
+                AuraCommand.ScreenTimeSummaryQuery(command.contains("week"))
+            }
+
             startsWithAny(
                 command,
                 "which apps did i use most ",
@@ -170,6 +193,26 @@ class CommandRouter {
 
     private fun parseTopAppsCommand(command: String): AuraCommand {
         return AuraCommand.TopAppsQuery(command.contains("week"))
+    }
+
+    private fun parseAppLaunchCountCommand(command: String): AuraCommand {
+        val appName = command
+            .replaceFirst(Regex("^(how many times did i open|how often did i open)\\s+"), "")
+            .replace(Regex("\\s+(today|this week)$"), "")
+            .trim()
+
+        return if (appName.isBlank()) {
+            AuraCommand.Unsupported
+        } else {
+            AuraCommand.AppLaunchCountQuery(appName, command.contains("week"))
+        }
+    }
+
+    private fun isSocialMediaComparisonCommand(command: String): Boolean {
+        return command.contains("compare") &&
+            command.contains("social media") &&
+            command.contains("today") &&
+            command.contains("week")
     }
 
 

@@ -2,12 +2,19 @@ package com.auraai.app.tools.apps
 
 import android.app.AppOpsManager
 import android.app.usage.UsageStatsManager
+import android.app.usage.UsageEvents
 import android.content.Context
 import android.content.Intent
 import android.os.Process
 import android.provider.Settings
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+data class AppUsageSummary(
+    val packageName: String,
+    val totalTimeInForeground: Long,
+    val launchCount: Int
+)
 
 class ScreenTimeTool(private val context: Context) {
 
@@ -21,60 +28,80 @@ class ScreenTimeTool(private val context: Context) {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun getUsageAccessIntent(): Intent {
-        return Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-    }
+    fun getUsageAccessIntent(): Intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
 
     fun getScreenTimeForApp(packageName: String, isWeekly: Boolean): String {
-        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val calendar = Calendar.getInstance()
-        val endTime = calendar.timeInMillis
-        
-        if (isWeekly) {
-            calendar.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-            calendar.set(Calendar.HOUR_OF_DAY, 0)
-            calendar.set(Calendar.MINUTE, 0)
-            calendar.set(Calendar.SECOND, 0)
-        } else {
-            calendar.set(Calendar.HOUR_OF_DAY, 0)
-            calendar.set(Calendar.MINUTE, 0)
-            calendar.set(Calendar.SECOND, 0)
-        }
-        val startTime = calendar.timeInMillis
-
-        val stats = usageStatsManager.queryUsageStats(
-            if (isWeekly) UsageStatsManager.INTERVAL_WEEKLY else UsageStatsManager.INTERVAL_DAILY,
-            startTime,
-            endTime
-        )
-
-        val totalTime = stats.filter { it.packageName == packageName }
-            .sumOf { it.totalTimeInForeground }
-
-        return formatDuration(totalTime)
+        val summary = getUsageSummary(isWeekly).firstOrNull { it.packageName == packageName }
+        return formatDuration(summary?.totalTimeInForeground ?: 0L)
     }
 
-    fun getTopApps(limit: Int = 3): List<Pair<String, Long>> {
-        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-        val calendar = Calendar.getInstance()
-        val endTime = calendar.timeInMillis
-        calendar.set(Calendar.HOUR_OF_DAY, 0)
-        calendar.set(Calendar.MINUTE, 0)
-        calendar.set(Calendar.SECOND, 0)
-        val startTime = calendar.timeInMillis
+    fun getTopApps(limit: Int = 3, isWeekly: Boolean = false): List<AppUsageSummary> {
+        return getUsageSummary(isWeekly)
+            .filter { it.totalTimeInForeground > 0L }
+            .sortedByDescending { it.totalTimeInForeground }
+            .take(limit)
+    }
 
+    fun getUsageSummary(isWeekly: Boolean): List<AppUsageSummary> {
+        val usageStatsManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+        val endTime = System.currentTimeMillis()
+        val startTime = startOfWindow(isWeekly)
         val stats = usageStatsManager.queryUsageStats(
             UsageStatsManager.INTERVAL_DAILY,
             startTime,
             endTime
         )
-
-        return stats.filter { it.totalTimeInForeground > 0 }
+        val durations = stats
+            .filter { it.packageName != context.packageName }
             .groupBy { it.packageName }
-            .mapValues { entry -> entry.value.sumOf { it.totalTimeInForeground } }
-            .toList()
-            .sortedByDescending { it.second }
-            .take(limit)
+            .mapValues { (_, entries) -> entries.sumOf { it.totalTimeInForeground } }
+        val launchCounts = getLaunchCounts(usageStatsManager, startTime, endTime)
+
+        return durations.map { (packageName, duration) ->
+            AppUsageSummary(packageName, duration, launchCounts[packageName] ?: 0)
+        }
+    }
+
+    fun getApplicationLabel(packageName: String): String {
+        return try {
+            context.packageManager.getApplicationLabel(
+                context.packageManager.getApplicationInfo(packageName, 0)
+            ).toString()
+        } catch (_: Exception) {
+            packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    private fun startOfWindow(isWeekly: Boolean): Long {
+        val calendar = Calendar.getInstance()
+        calendar.firstDayOfWeek = Calendar.MONDAY
+        calendar.set(Calendar.HOUR_OF_DAY, 0)
+        calendar.set(Calendar.MINUTE, 0)
+        calendar.set(Calendar.SECOND, 0)
+        calendar.set(Calendar.MILLISECOND, 0)
+        if (isWeekly) calendar.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+        return calendar.timeInMillis
+    }
+
+    private fun getLaunchCounts(
+        usageStatsManager: UsageStatsManager,
+        startTime: Long,
+        endTime: Long
+    ): Map<String, Int> {
+        val events = usageStatsManager.queryEvents(startTime, endTime)
+        val counts = mutableMapOf<String, Int>()
+        val event = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND
+            ) {
+                if (event.packageName != context.packageName) {
+                    counts[event.packageName] = (counts[event.packageName] ?: 0) + 1
+                }
+            }
+        }
+        return counts
     }
 
     fun formatDuration(millis: Long): String {

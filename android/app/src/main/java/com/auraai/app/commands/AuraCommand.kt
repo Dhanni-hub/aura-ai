@@ -57,9 +57,20 @@ sealed interface AuraCommand {
         val isWeekly: Boolean
     ) : AuraCommand
 
+    data class ScreenTimeSummaryQuery(
+        val isWeekly: Boolean
+    ) : AuraCommand
+
     data class TopAppsQuery(
         val isWeekly: Boolean
     ) : AuraCommand
+
+    data class AppLaunchCountQuery(
+        val appName: String,
+        val isWeekly: Boolean
+    ) : AuraCommand
+
+    data object SocialMediaComparisonQuery : AuraCommand
 
     data class OpenUrl(
         val url: String
