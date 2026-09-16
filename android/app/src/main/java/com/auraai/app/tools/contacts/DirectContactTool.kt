@@ -50,7 +50,7 @@ class DirectContactTool(
                 ContactsContract.AUTHORITY,
                 operations
             )
-            ToolResult.Success("Created contact $displayName.")
+            ToolResult.Success("Contact created for $displayName.")
         } catch (exception: SecurityException) {
             ToolResult.Failure("Contacts permission was denied. Aura did not create the contact.")
         } catch (exception: Exception) {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -95,6 +96,7 @@ class MainActivity : AppCompatActivity() {
             if (granted && requestedState != null) {
                 runFlashlightCommand(requestedState)
             } else {
+                Log.e("AuraUsage", "Camera permission request failed/denied")
                 renderState(AssistantUiState.Error("Camera permission was denied. Aura needs it to control the flashlight."))
             }
         }
@@ -104,6 +106,7 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 startVoiceInput()
             } else {
+                Log.e("AuraUsage", "Microphone permission request failed/denied")
                 renderState(AssistantUiState.Error("Microphone permission was denied. Tap to Talk needs it for voice commands."))
             }
         }
@@ -115,6 +118,7 @@ class MainActivity : AppCompatActivity() {
             if (granted && contactName != null) {
                 findContactToCall(contactName)
             } else {
+                Log.e("AuraContacts", "Read contacts permission request failed/denied")
                 renderState(AssistantUiState.Error("Contacts permission was denied. Aura needs it to find a contact by name."))
             }
         }
@@ -127,6 +131,7 @@ class MainActivity : AppCompatActivity() {
             if (granted && contactName != null) {
                 if (directSmsLookup) findContactForSms(contactName) else findContactForMessage(contactName)
             } else {
+                Log.e("AuraSMS", "Contacts permission request for messaging failed/denied")
                 clearPendingMessage()
                 renderState(AssistantUiState.Error("Contacts permission was denied. Aura needs it to find a message recipient by name."))
             }
@@ -137,6 +142,7 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 placeConfirmedCall()
             } else {
+                Log.e("AuraUsage", "Phone permission request failed/denied")
                 cancelPendingCall()
                 renderState(AssistantUiState.Error("Phone-call permission was denied. Aura cannot place calls directly."))
             }
@@ -149,6 +155,7 @@ class MainActivity : AppCompatActivity() {
             if (granted && request != null) {
                 createConfirmedReminder(request)
             } else {
+                Log.e("AuraReminders", "Calendar permission request failed/denied")
                 clearVoiceDialogue()
                 auraScreen.hideReminderConfirmation()
                 renderState(AssistantUiState.Error("Calendar permission was denied. Aura needs it to create reminders."))
@@ -160,6 +167,7 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 sendConfirmedSms()
             } else {
+                Log.e("AuraSMS", "SMS permission request failed/denied")
                 pendingSmsSendInProgress = false
                 clearPendingMessage()
                 clearVoiceDialogue()
@@ -173,6 +181,7 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 createConfirmedDirectContact()
             } else {
+                Log.e("AuraContacts", "Write contacts permission request failed/denied")
                 directContactCreationInProgress = false
                 clearPendingDirectContact()
                 clearVoiceDialogue()
@@ -314,12 +323,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleVoiceTranscript(transcript: String) {
-        val normalized = voiceCommandNormalizer.normalize(transcript)
-        auraScreen.showRecognizedCommand(normalized)
-        if (voiceDialogueState != VoiceDialogueState.None) {
-            handleVoiceDialogueResponse(normalized)
-        } else {
-            handleTypedCommand(normalized)
+        try {
+            val normalized = voiceCommandNormalizer.normalize(transcript)
+            auraScreen.showRecognizedCommand(normalized)
+            if (voiceDialogueState != VoiceDialogueState.None) {
+                handleVoiceDialogueResponse(normalized)
+            } else {
+                handleTypedCommand(normalized)
+            }
+        } catch (e: Exception) {
+            Log.e("AuraDialogues", "Error processing voice transcript", e)
+            renderState(AssistantUiState.Error("An error occurred while processing your voice command."))
         }
     }
 
@@ -569,99 +583,120 @@ class MainActivity : AppCompatActivity() {
         pendingAppChoices = emptyList()
         pendingContactChoices = emptyList()
         pendingMessageContactChoices = emptyList()
+        pendingAlarmTime = null
+        pendingReminderRequest = null
+        pendingPhoneNumber = null
+        pendingContactName = null
+        pendingContactDisplayName = null
+        pendingManagedApp = null
+        pendingMessagePhoneNumber = null
+        pendingMessageContactName = null
+        pendingMessageText = null
+        pendingNewContactName = null
+        pendingNewContactPhoneNumber = null
+        pendingDirectContactName = null
+        pendingDirectContactPhoneNumber = null
+        pendingDirectSmsContactLookup = false
+        pendingSmsSendInProgress = false
+        directContactCreationInProgress = false
         clearVoiceDialogue()
 
-        when (val command = commandRouter.route(input)) {
-            AuraCommand.TurnFlashlightOn -> {
-                auraScreen.clearCommandInput()
-                requestFlashlightChange(true)
+        try {
+            when (val command = commandRouter.route(input)) {
+                AuraCommand.TurnFlashlightOn -> {
+                    auraScreen.clearCommandInput()
+                    requestFlashlightChange(true)
+                }
+                AuraCommand.TurnFlashlightOff -> {
+                    auraScreen.clearCommandInput()
+                    requestFlashlightChange(false)
+                }
+                is AuraCommand.OpenApp -> {
+                    auraScreen.clearCommandInput()
+                    runOpenAppCommand(command.appAlias)
+                }
+                is AuraCommand.OpenUrl -> {
+                    auraScreen.clearCommandInput()
+                    openUrlCommand(command.url)
+                }
+                is AuraCommand.OpenSettings -> {
+                    auraScreen.clearCommandInput()
+                    openSettingsCommand(command.screen)
+                }
+                is AuraCommand.ToggleRadio -> {
+                    auraScreen.clearCommandInput()
+                    openRadioSettings(command.target, command.action)
+                }
+                is AuraCommand.ManageApp -> {
+                    auraScreen.clearCommandInput()
+                    requestAppManagement(command.appAlias)
+                }
+                AuraCommand.CloseAura -> {
+                    auraScreen.clearCommandInput()
+                    closeAura()
+                }
+                is AuraCommand.SetAlarm -> {
+                    auraScreen.clearCommandInput()
+                    requestAlarmConfirmation(command.time)
+                }
+                is AuraCommand.CallNumber -> {
+                    auraScreen.clearCommandInput()
+                    requestCallConfirmation(command.phoneNumber, null)
+                }
+                is AuraCommand.CallContact -> {
+                    auraScreen.clearCommandInput()
+                    requestContactLookup(command.contactName)
+                }
+                is AuraCommand.SendMessageToNumber -> {
+                    auraScreen.clearCommandInput()
+                    requestSmsConfirmation(command.phoneNumber, null, command.message)
+                }
+                is AuraCommand.SendMessageToContact -> {
+                    auraScreen.clearCommandInput()
+                    requestSmsContactLookup(command.contactName, command.message)
+                }
+                is AuraCommand.AddContact -> {
+                    auraScreen.clearCommandInput()
+                    requestAddContactConfirmation(command.displayName, command.phoneNumber)
+                }
+                is AuraCommand.CreateContactDirect -> {
+                    auraScreen.clearCommandInput()
+                    requestDirectContactCreationConfirmation(command.displayName, command.phoneNumber)
+                }
+                is AuraCommand.CreateReminder -> {
+                    auraScreen.clearCommandInput()
+                    requestReminderConfirmation(command.request)
+                }
+                is AuraCommand.ScreenTimeQuery -> {
+                    auraScreen.clearCommandInput()
+                    handleScreenTimeQuery(command)
+                }
+                is AuraCommand.TopAppsQuery -> {
+                    auraScreen.clearCommandInput()
+                    handleTopAppsQuery(command)
+                }
+                is AuraCommand.ScreenTimeSummaryQuery -> {
+                    auraScreen.clearCommandInput()
+                    handleScreenTimeSummaryQuery(command)
+                }
+                is AuraCommand.AppLaunchCountQuery -> {
+                    auraScreen.clearCommandInput()
+                    handleAppLaunchCountQuery(command)
+                }
+                AuraCommand.SocialMediaComparisonQuery -> {
+                    auraScreen.clearCommandInput()
+                    handleSocialMediaComparisonQuery()
+                }
+                is AuraCommand.SetUsageLimit -> {
+                    auraScreen.clearCommandInput()
+                    handleSetUsageLimitCommand(command)
+                }
+                AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
+                is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
             }
-            AuraCommand.TurnFlashlightOff -> {
-                auraScreen.clearCommandInput()
-                requestFlashlightChange(false)
-            }
-            is AuraCommand.OpenApp -> {
-                auraScreen.clearCommandInput()
-                runOpenAppCommand(command.appAlias)
-            }
-            is AuraCommand.OpenUrl -> {
-                auraScreen.clearCommandInput()
-                openUrlCommand(command.url)
-            }
-            is AuraCommand.OpenSettings -> {
-                auraScreen.clearCommandInput()
-                openSettingsCommand(command.screen)
-            }
-            is AuraCommand.ToggleRadio -> {
-                auraScreen.clearCommandInput()
-                openRadioSettings(command.target, command.action)
-            }
-            is AuraCommand.ManageApp -> {
-                auraScreen.clearCommandInput()
-                requestAppManagement(command.appAlias)
-            }
-            AuraCommand.CloseAura -> {
-                auraScreen.clearCommandInput()
-                closeAura()
-            }
-            is AuraCommand.SetAlarm -> {
-                auraScreen.clearCommandInput()
-                requestAlarmConfirmation(command.time)
-            }
-            is AuraCommand.CallNumber -> {
-                auraScreen.clearCommandInput()
-                requestCallConfirmation(command.phoneNumber, null)
-            }
-            is AuraCommand.CallContact -> {
-                auraScreen.clearCommandInput()
-                requestContactLookup(command.contactName)
-            }
-            is AuraCommand.SendMessageToNumber -> {
-                auraScreen.clearCommandInput()
-                requestSmsConfirmation(command.phoneNumber, null, command.message)
-            }
-            is AuraCommand.SendMessageToContact -> {
-                auraScreen.clearCommandInput()
-                requestSmsContactLookup(command.contactName, command.message)
-            }
-            is AuraCommand.AddContact -> {
-                auraScreen.clearCommandInput()
-                requestAddContactConfirmation(command.displayName, command.phoneNumber)
-            }
-            is AuraCommand.CreateContactDirect -> {
-                auraScreen.clearCommandInput()
-                requestDirectContactCreationConfirmation(command.displayName, command.phoneNumber)
-            }
-                        is AuraCommand.CreateReminder -> {
-                auraScreen.clearCommandInput()
-                requestReminderConfirmation(command.request)
-            }
-            is AuraCommand.ScreenTimeQuery -> {
-                auraScreen.clearCommandInput()
-                handleScreenTimeQuery(command)
-            }
-            is AuraCommand.TopAppsQuery -> {
-                auraScreen.clearCommandInput()
-                handleTopAppsQuery(command)
-            }
-            is AuraCommand.ScreenTimeSummaryQuery -> {
-                auraScreen.clearCommandInput()
-                handleScreenTimeSummaryQuery(command)
-            }
-            is AuraCommand.AppLaunchCountQuery -> {
-                auraScreen.clearCommandInput()
-                handleAppLaunchCountQuery(command)
-            }
-            AuraCommand.SocialMediaComparisonQuery -> {
-                auraScreen.clearCommandInput()
-                handleSocialMediaComparisonQuery()
-            }
-            is AuraCommand.SetUsageLimit -> {
-                auraScreen.clearCommandInput()
-                handleSetUsageLimitCommand(command)
-            }
-            AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
-            is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
+        } catch (e: Exception) {
+            Log.e("AuraDialogues", "Error processing command: $input", e)
+            renderState(AssistantUiState.Error("An error occurred while executing the command."))
         }
         checkUsageLimits()
     }
@@ -1025,7 +1060,10 @@ class MainActivity : AppCompatActivity() {
         clearVoiceDialogue()
         when (val result = smsTool.sendSms(number, message)) {
             is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
-            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+            is ToolResult.Failure -> {
+                Log.e("AuraSMS", "SMS send failure: ${result.message}")
+                renderState(AssistantUiState.Error(result.message))
+            }
         }
         pendingSmsSendInProgress = false
     }
@@ -1149,11 +1187,22 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideDirectContactCreationConfirmation()
         clearPendingDirectContact()
         clearVoiceDialogue()
-        when (val result = directContactTool.insertContact(name, number)) {
-            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
-            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
-        }
-        directContactCreationInProgress = false
+        Thread {
+            try {
+                when (val result = directContactTool.insertContact(name, number)) {
+                    is ToolResult.Success -> runOnUiThread { renderState(AssistantUiState.Success(result.message)) }
+                    is ToolResult.Failure -> {
+                        Log.e("AuraContacts", "Contact creation failure: ${result.message}")
+                        runOnUiThread { renderState(AssistantUiState.Error(result.message)) }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("AuraContacts", "Error during contact creation", e)
+                runOnUiThread { renderState(AssistantUiState.Error("Could not create contact.")) }
+            } finally {
+                directContactCreationInProgress = false
+            }
+        }.start()
     }
 
         private fun cancelPendingDirectContactCreation() {
@@ -1175,13 +1224,26 @@ class MainActivity : AppCompatActivity() {
             val apps = appLaunchTool.findLaunchableApps(appName)
             if (apps.isEmpty()) {
                 renderState(AssistantUiState.Error("I could not find an app named $appName."))
-            } else if (apps.size == 1) {
-                val time = screenTimeTool.getScreenTimeForApp(apps.first().packageName, query.isWeekly)
-                renderState(AssistantUiState.Success("You used ${apps.first().label} for $time ${if (query.isWeekly) "this week" else "today"}."))
             } else {
-                val chosen = apps.first()
-                val time = screenTimeTool.getScreenTimeForApp(chosen.packageName, query.isWeekly)
-                renderState(AssistantUiState.Success("You used ${chosen.label} (most likely match) for $time ${if (query.isWeekly) "this week" else "today"}."))
+                Thread {
+                    try {
+                        if (apps.size == 1) {
+                            val time = screenTimeTool.getScreenTimeForApp(apps.first().packageName, query.isWeekly)
+                            runOnUiThread {
+                                renderState(AssistantUiState.Success("You used ${apps.first().label} for $time ${if (query.isWeekly) "this week" else "today"}."))
+                            }
+                        } else {
+                            val chosen = apps.first()
+                            val time = screenTimeTool.getScreenTimeForApp(chosen.packageName, query.isWeekly)
+                            runOnUiThread {
+                                renderState(AssistantUiState.Success("You used ${chosen.label} (most likely match) for $time ${if (query.isWeekly) "this week" else "today"}."))
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.e("AuraUsage", "Error querying screen time", e)
+                        runOnUiThread { renderState(AssistantUiState.Error("Could not retrieve screen time data.")) }
+                    }
+                }.start()
             }
         } else {
             handleScreenTimeSummaryQuery(AuraCommand.ScreenTimeSummaryQuery(query.isWeekly))
@@ -1194,19 +1256,29 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val topApps = screenTimeTool.getTopApps(5, query.isWeekly)
-        if (topApps.isEmpty()) {
-            renderState(AssistantUiState.Success("No usage data available for ${if (query.isWeekly) "this week" else "today"}."))
-            return
-        }
-
-        val window = if (query.isWeekly) "this week" else "today"
-        val response = StringBuilder("Your top apps $window are:\n")
-        topApps.forEach { app ->
-            val label = screenTimeTool.getApplicationLabel(app.packageName)
-            response.append("• $label – ${screenTimeTool.formatDuration(app.totalTimeInForeground)}\n")
-        }
-        renderState(AssistantUiState.Success(response.toString().trim()))
+        Thread {
+            try {
+                val topApps = screenTimeTool.getTopApps(5, query.isWeekly)
+                if (topApps.isEmpty()) {
+                    runOnUiThread {
+                        renderState(AssistantUiState.Success("No usage data available for ${if (query.isWeekly) "this week" else "today"}."))
+                    }
+                } else {
+                    val window = if (query.isWeekly) "this week" else "today"
+                    val response = StringBuilder("Your top apps $window are:\n")
+                    topApps.forEach { app ->
+                        val label = screenTimeTool.getApplicationLabel(app.packageName)
+                        response.append("• $label – ${screenTimeTool.formatDuration(app.totalTimeInForeground)}\n")
+                    }
+                    runOnUiThread {
+                        renderState(AssistantUiState.Success(response.toString().trim()))
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("AuraUsage", "Error querying top apps", e)
+                runOnUiThread { renderState(AssistantUiState.Error("Could not retrieve top apps data.")) }
+            }
+        }.start()
     }
 
     private fun handleScreenTimeSummaryQuery(query: AuraCommand.ScreenTimeSummaryQuery) {
@@ -1215,23 +1287,33 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val summaries = screenTimeTool.getUsageSummary(query.isWeekly)
-        val totalTime = summaries.sumOf { it.totalTimeInForeground }
-        if (totalTime <= 0L) {
-            renderState(AssistantUiState.Success("No screen-time data is available for ${if (query.isWeekly) "this week" else "today"} yet."))
-            return
-        }
-
-        val window = if (query.isWeekly) "this week" else "today"
-        val response = StringBuilder("You used your phone for ${screenTimeTool.formatDuration(totalTime)} $window.\n")
-        response.append("Your top apps $window are:\n")
-        summaries
-            .sortedByDescending { it.totalTimeInForeground }
-            .take(5)
-            .forEach { app ->
-                response.append("• ${screenTimeTool.getApplicationLabel(app.packageName)} – ${screenTimeTool.formatDuration(app.totalTimeInForeground)}\n")
+        Thread {
+            try {
+                val summaries = screenTimeTool.getUsageSummary(query.isWeekly)
+                val totalTime = summaries.sumOf { it.totalTimeInForeground }
+                if (totalTime <= 0L) {
+                    runOnUiThread {
+                        renderState(AssistantUiState.Success("No screen-time data is available for ${if (query.isWeekly) "this week" else "today"} yet."))
+                    }
+                } else {
+                    val window = if (query.isWeekly) "this week" else "today"
+                    val response = StringBuilder("You used your phone for ${screenTimeTool.formatDuration(totalTime)} $window.\n")
+                    response.append("Your top apps $window are:\n")
+                    summaries
+                        .sortedByDescending { it.totalTimeInForeground }
+                        .take(5)
+                        .forEach { app ->
+                            response.append("• ${screenTimeTool.getApplicationLabel(app.packageName)} – ${screenTimeTool.formatDuration(app.totalTimeInForeground)}\n")
+                        }
+                    runOnUiThread {
+                        renderState(AssistantUiState.Success(response.toString().trim()))
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e("AuraUsage", "Error querying screen time summary", e)
+                runOnUiThread { renderState(AssistantUiState.Error("Could not retrieve screen time summary.")) }
             }
-        renderState(AssistantUiState.Success(response.toString().trim()))
+        }.start()
     }
 
     private fun handleAppLaunchCountQuery(query: AuraCommand.AppLaunchCountQuery) {
@@ -1247,12 +1329,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         val chosen = matches.first()
-        val summary = screenTimeTool.getUsageSummary(query.isWeekly)
-            .firstOrNull { it.packageName == chosen.packageName }
-        val count = summary?.launchCount ?: 0
-        val window = if (query.isWeekly) "this week" else "today"
-        val qualifier = if (matches.size > 1) " (most likely match)" else ""
-        renderState(AssistantUiState.Success("You opened ${chosen.label}$qualifier $count ${if (count == 1) "time" else "times"} $window."))
+        Thread {
+            try {
+                val summary = screenTimeTool.getUsageSummary(query.isWeekly)
+                    .firstOrNull { it.packageName == chosen.packageName }
+                val count = summary?.launchCount ?: 0
+                val window = if (query.isWeekly) "this week" else "today"
+                val qualifier = if (matches.size > 1) " (most likely match)" else ""
+                runOnUiThread {
+                    renderState(AssistantUiState.Success("You opened ${chosen.label}$qualifier $count ${if (count == 1) "time" else "times"} $window."))
+                }
+            } catch (e: Exception) {
+                Log.e("AuraUsage", "Error querying app launch count", e)
+                runOnUiThread { renderState(AssistantUiState.Error("Could not retrieve app launch count.")) }
+            }
+        }.start()
     }
 
     private fun handleSocialMediaComparisonQuery() {
@@ -1261,20 +1352,29 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val socialPackages = setOf(
-            "com.instagram.android",
-            "com.facebook.katana",
-            "com.zhiliaoapp.musically",
-            "com.twitter.android",
-            "com.x.android"
-        )
-        val today = screenTimeTool.getUsageSummary(false)
-            .filter { it.packageName in socialPackages }
-            .sumOf { it.totalTimeInForeground }
-        val week = screenTimeTool.getUsageSummary(true)
-            .filter { it.packageName in socialPackages }
-            .sumOf { it.totalTimeInForeground }
-        renderState(AssistantUiState.Success("Today you used social media apps for ${screenTimeTool.formatDuration(today)}. This week so far, ${screenTimeTool.formatDuration(week)}."))
+        Thread {
+            try {
+                val socialPackages = setOf(
+                    "com.instagram.android",
+                    "com.facebook.katana",
+                    "com.zhiliaoapp.musically",
+                    "com.twitter.android",
+                    "com.x.android"
+                )
+                val today = screenTimeTool.getUsageSummary(false)
+                    .filter { it.packageName in socialPackages }
+                    .sumOf { it.totalTimeInForeground }
+                val week = screenTimeTool.getUsageSummary(true)
+                    .filter { it.packageName in socialPackages }
+                    .sumOf { it.totalTimeInForeground }
+                runOnUiThread {
+                    renderState(AssistantUiState.Success("Today you used social media apps for ${screenTimeTool.formatDuration(today)}. This week so far, ${screenTimeTool.formatDuration(week)}."))
+                }
+            } catch (e: Exception) {
+                Log.e("AuraUsage", "Error querying social media comparison", e)
+                runOnUiThread { renderState(AssistantUiState.Error("Could not retrieve social media data.")) }
+            }
+        }.start()
     }
 
     private fun requestUsageAccessConfirmation() {
@@ -1456,7 +1556,10 @@ class MainActivity : AppCompatActivity() {
                 val formattedDateTime = formatReminderDateTime(request.scheduledAt)
                 renderState(AssistantUiState.Success("Reminder created for ${request.title} on $formattedDateTime."))
             }
-            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+            is ToolResult.Failure -> {
+                Log.e("AuraReminders", "reminder creation failed: ${result.message}")
+                renderState(AssistantUiState.Error(result.message))
+            }
         }
     }
 
@@ -1531,23 +1634,29 @@ class MainActivity : AppCompatActivity() {
     private fun checkUsageLimits() {
         if (!screenTimeTool.isUsageAccessEnabled()) return
 
-        val todayStr = LocalDate.now().toString()
-        val rules = usageLimitTool.getAllRules().filter { it.date == todayStr && !it.remindedFlag }
-        if (rules.isEmpty()) return
+        Thread {
+            try {
+                val todayStr = LocalDate.now().toString()
+                val rules = usageLimitTool.getAllRules().filter { it.date == todayStr && !it.remindedFlag }
+                if (rules.isEmpty()) return@Thread
 
-        val summaries = screenTimeTool.getUsageSummary(false)
-        for (rule in rules) {
-            val summary = summaries.firstOrNull { it.packageName == rule.packageName }
-            val totalTimeMs = summary?.totalTimeInForeground ?: 0L
-            val currentMinutes = TimeUnit.MILLISECONDS.toMinutes(totalTimeMs)
-            if (currentMinutes > rule.thresholdMinutes) {
-                usageLimitTool.updateRuleReminded(rule.packageName, todayStr)
-                runOnUiThread {
-                    renderState(AssistantUiState.Success("You’ve used ${rule.appLabel} for $currentMinutes minutes today. Your limit was ${rule.thresholdMinutes} minutes."))
+                val summaries = screenTimeTool.getUsageSummary(false)
+                for (rule in rules) {
+                    val summary = summaries.firstOrNull { it.packageName == rule.packageName }
+                    val totalTimeMs = summary?.totalTimeInForeground ?: 0L
+                    val currentMinutes = TimeUnit.MILLISECONDS.toMinutes(totalTimeMs)
+                    if (currentMinutes > rule.thresholdMinutes) {
+                        usageLimitTool.updateRuleReminded(rule.packageName, todayStr)
+                        runOnUiThread {
+                            renderState(AssistantUiState.Success("You’ve used ${rule.appLabel} for $currentMinutes minutes today. Your limit was ${rule.thresholdMinutes} minutes."))
+                        }
+                        break
+                    }
                 }
-                break
+            } catch (e: Exception) {
+                Log.e("AuraUsage", "Error evaluating usage limits", e)
             }
-        }
+        }.start()
     }
 
     private fun renderDialoguePrompt(message: String) {
