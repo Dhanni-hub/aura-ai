@@ -47,7 +47,7 @@ sealed interface AuraCommand {
         val phoneNumber: String
     ) : AuraCommand
 
-        data class CreateContactDirect(
+    data class CreateContactDirect(
         val displayName: String,
         val phoneNumber: String
     ) : AuraCommand
@@ -90,11 +90,37 @@ sealed interface AuraCommand {
         val thresholdMinutes: Int
     ) : AuraCommand
 
-    data object ReadScreen : AuraCommand
+    data class ReadScreen(
+        val mode: ScreenReadMode
+    ) : AuraCommand
 
     data object StopReading : AuraCommand
+
+    data object ContinueReading : AuraCommand
+
+    data object OpenPowerMenu : AuraCommand
+
+    data class ScreenTimeReport(
+        val isWeekly: Boolean
+    ) : AuraCommand
+
+    data object EnableFocusMode : AuraCommand
+
+    data object DisableFocusMode : AuraCommand
+
+    data class SetFocusModeWindow(
+        val startMinutes: Int,
+        val endMinutes: Int
+    ) : AuraCommand
 
     data object Empty : AuraCommand
 
     data object Unsupported : AuraCommand
+}
+
+enum class ScreenReadMode {
+    FULL,
+    MAIN_CONTENT,
+    HEADINGS_ONLY,
+    LINKS_ONLY
 }

@@ -1,5 +1,6 @@
 package com.auraai.app.commands
 
+import com.auraai.app.commands.ScreenReadMode
 import java.util.Locale
 
 class CommandRouter {
@@ -14,9 +15,21 @@ class CommandRouter {
         }
 
         return when {
-            isReadScreenCommand(command) -> AuraCommand.ReadScreen
+            isReadScreenCommand(command) -> AuraCommand.ReadScreen(parseScreenReadMode(command))
 
             isStopReadingCommand(command) -> AuraCommand.StopReading
+
+            isContinueReadingCommand(command) -> AuraCommand.ContinueReading
+
+            isPowerMenuCommand(command) -> AuraCommand.OpenPowerMenu
+
+            isDailyOrWeeklyReportCommand(command) -> AuraCommand.ScreenTimeReport(command.contains("week"))
+
+            isFocusModeOnCommand(command) -> AuraCommand.EnableFocusMode
+
+            isFocusModeOffCommand(command) -> AuraCommand.DisableFocusMode
+
+            parseFocusModeWindowCommand(command) != null -> parseFocusModeWindowCommand(command) ?: AuraCommand.Unsupported
 
             command.startsWith("remind me if i use ") || command.contains("spend more than") || command.startsWith("limit my ") -> {
                 parseUsageLimitCommand(command) ?: AuraCommand.Unsupported
@@ -709,7 +722,11 @@ class CommandRouter {
             "summarize this page",
             "summarize the page",
             "read the article out loud",
-            "read the page"
+            "read the page",
+            "read only the main content",
+            "skip navigation",
+            "read headings only",
+            "read links only"
         )
     }
 
@@ -721,5 +738,64 @@ class CommandRouter {
             "shut up",
             "stop"
         )
+    }
+
+    private fun isContinueReadingCommand(command: String): Boolean {
+        return command in setOf("read more", "continue", "continue reading")
+    }
+
+    private fun parseScreenReadMode(command: String): ScreenReadMode {
+        return when {
+            command in setOf("read only the main content", "skip navigation") -> ScreenReadMode.MAIN_CONTENT
+            command == "read headings only" -> ScreenReadMode.HEADINGS_ONLY
+            command == "read links only" -> ScreenReadMode.LINKS_ONLY
+            else -> ScreenReadMode.FULL
+        }
+    }
+
+    private fun isPowerMenuCommand(command: String): Boolean {
+        return command in setOf(
+            "turn off phone",
+            "reboot phone",
+            "power off device",
+            "restart phone"
+        )
+    }
+
+    private fun isDailyOrWeeklyReportCommand(command: String): Boolean {
+        return command in setOf(
+            "how was my screen time today",
+            "give me a daily screen time report",
+            "give me a daily screen-time report",
+            "how was my screen time this week",
+            "give me a weekly screen time report",
+            "give me a weekly screen-time report"
+        )
+    }
+
+    private fun isFocusModeOnCommand(command: String): Boolean {
+        return command in setOf("turn on focus mode", "enable focus mode")
+    }
+
+    private fun isFocusModeOffCommand(command: String): Boolean {
+        return command in setOf("turn off focus mode", "disable focus mode")
+    }
+
+    private fun parseFocusModeWindowCommand(command: String): AuraCommand.SetFocusModeWindow? {
+        val match = Regex("^set focus mode from (.+?) to (.+)$").matchEntire(command) ?: return null
+        val start = parseTimeToMinutes(match.groupValues[1].trim()) ?: return null
+        val end = parseTimeToMinutes(match.groupValues[2].trim()) ?: return null
+        return AuraCommand.SetFocusModeWindow(start, end)
+    }
+
+    private fun parseTimeToMinutes(value: String): Int? {
+        val match = Regex("^(\\d{1,2})(?::(\\d{2}))?\\s*(am|pm)?$").matchEntire(value) ?: return null
+        var hour = match.groupValues[1].toIntOrNull() ?: return null
+        val minute = match.groupValues[2].takeIf { it.isNotBlank() }?.toIntOrNull() ?: 0
+        val suffix = match.groupValues[3]
+        if (hour !in 0..23 || minute !in 0..59) return null
+        if (suffix == "am" && hour == 12) hour = 0
+        if (suffix == "pm" && hour < 12) hour += 12
+        return hour * 60 + minute
     }
 }

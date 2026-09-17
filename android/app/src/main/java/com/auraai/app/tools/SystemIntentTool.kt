@@ -51,6 +51,29 @@ class SystemIntentTool(
         }
     }
 
+    fun openPowerMenu(): ToolResult {
+        val candidates = listOf(
+            Intent("android.intent.action.ACTION_REQUEST_SHUTDOWN").apply {
+                putExtra("android.intent.extra.KEY_CONFIRM", true)
+            },
+            Intent("com.android.internal.intent.action.REQUEST_SHUTDOWN").apply {
+                putExtra("android.intent.extra.KEY_CONFIRM", true)
+            }
+        )
+
+        for (intent in candidates) {
+            try {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(intent)
+                return ToolResult.Success("Opening power menu.")
+            } catch (_: Exception) {
+                // Most devices restrict shutdown/restart surfaces to system apps.
+            }
+        }
+
+        return ToolResult.Failure("Your device doesn’t allow apps to turn off or restart directly. Please use the power button.")
+    }
+
     private fun resolvePackage(value: String): String {
         val normalized = value.trim().lowercase()
         if (normalized == "aura" || normalized == "aura ai") return appContext.packageName

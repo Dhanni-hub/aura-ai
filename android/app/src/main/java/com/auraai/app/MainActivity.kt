@@ -23,6 +23,7 @@ import com.auraai.app.commands.AlarmTime
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
 import com.auraai.app.commands.ReminderRequest
+import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.tools.ToolResult
 import com.auraai.app.tools.SystemIntentTool
@@ -48,6 +49,7 @@ import com.auraai.app.ui.AuraScreen
 import com.auraai.app.ui.VoiceInputState
 import com.auraai.app.service.AuraOverlayService
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -99,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     private var isDestroyedForAura = false
     private var isHotwordEnabled = true
     private var isHotwordTriggered = false
+    private var pendingScreenReadRemainder: String? = null
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -468,6 +471,8 @@ class MainActivity : AppCompatActivity() {
                 is VoiceDialogueState.AwaitingAddContactConfirmation -> confirmPendingAddContact()
                 is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> confirmPendingDirectContactCreation()
                 is VoiceDialogueState.AwaitingReminderConfirmation -> confirmPendingReminder()
+                is VoiceDialogueState.AwaitingUsageAccessConfirmation -> openUsageAccessSettings()
+                is VoiceDialogueState.AwaitingAccessibilityConfirmation -> openAccessibilitySettings()
                 else -> repeatDialoguePrompt("Say first, second, third, fourth, or fifth.")
             }
             VoiceDialogueResponse.No, VoiceDialogueResponse.Cancel -> cancelCurrentDialogue()
@@ -612,6 +617,7 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingReminderConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingUsageAccessConfirmation -> state.prompt
+        is VoiceDialogueState.AwaitingAccessibilityConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageRecipient -> state.prompt
         is VoiceDialogueState.AwaitingMessageBody -> state.prompt
         VoiceDialogueState.None -> "There is nothing to repeat."
@@ -628,6 +634,7 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingDirectContactCreationConfirmation -> cancelPendingDirectContactCreation()
             is VoiceDialogueState.AwaitingReminderConfirmation -> cancelPendingReminder()
             is VoiceDialogueState.AwaitingUsageAccessConfirmation -> cancelPendingUsageAccess()
+            is VoiceDialogueState.AwaitingAccessibilityConfirmation -> cancelPendingAccessibility()
             is VoiceDialogueState.AwaitingContactChoice -> {
                 pendingContactChoices = emptyList()
                 auraScreen.hideContactChoices()
@@ -713,11 +720,19 @@ class MainActivity : AppCompatActivity() {
             when (val command = commandRouter.route(input)) {
                 is AuraCommand.ReadScreen -> {
                     auraScreen.clearCommandInput()
-                    handleReadScreenCommand()
+                    handleReadScreenCommand(command.mode)
                 }
                 is AuraCommand.StopReading -> {
                     auraScreen.clearCommandInput()
                     handleStopReadingCommand()
+                }
+                AuraCommand.ContinueReading -> {
+                    auraScreen.clearCommandInput()
+                    handleContinueReadingCommand()
+                }
+                AuraCommand.OpenPowerMenu -> {
+                    auraScreen.clearCommandInput()
+                    handleOpenPowerMenuCommand()
                 }
                 is AuraCommand.TurnFlashlightOn -> {
                     auraScreen.clearCommandInput()
@@ -795,6 +810,10 @@ class MainActivity : AppCompatActivity() {
                     auraScreen.clearCommandInput()
                     handleScreenTimeSummaryQuery(command)
                 }
+                is AuraCommand.ScreenTimeReport -> {
+                    auraScreen.clearCommandInput()
+                    handleScreenTimeReport(command.isWeekly)
+                }
                 is AuraCommand.AppLaunchCountQuery -> {
                     auraScreen.clearCommandInput()
                     handleAppLaunchCountQuery(command)
@@ -806,6 +825,18 @@ class MainActivity : AppCompatActivity() {
                 is AuraCommand.SetUsageLimit -> {
                     auraScreen.clearCommandInput()
                     handleSetUsageLimitCommand(command)
+                }
+                AuraCommand.EnableFocusMode -> {
+                    auraScreen.clearCommandInput()
+                    handleEnableFocusMode()
+                }
+                AuraCommand.DisableFocusMode -> {
+                    auraScreen.clearCommandInput()
+                    handleDisableFocusMode()
+                }
+                is AuraCommand.SetFocusModeWindow -> {
+                    auraScreen.clearCommandInput()
+                    handleSetFocusModeWindow(command.startMinutes, command.endMinutes)
                 }
                 AuraCommand.Empty -> renderState(AssistantUiState.Error("Type or say a command first."))
                 is AuraCommand.Unsupported -> handleUnsupportedCommand(input)
@@ -869,6 +900,14 @@ class MainActivity : AppCompatActivity() {
         renderState(AssistantUiState.Processing(instruction))
         when (val result = systemIntentTool.openSettings(settingsScreen)) {
             is ToolResult.Success -> renderState(AssistantUiState.Success(instruction))
+            is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun handleOpenPowerMenuCommand() {
+        renderState(AssistantUiState.Processing("Opening power menu..."))
+        when (val result = systemIntentTool.openPowerMenu()) {
+            is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
             is ToolResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
@@ -1432,6 +1471,46 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun handleScreenTimeReport(isWeekly: Boolean) {
+        if (!screenTimeTool.isUsageAccessEnabled()) {
+            requestUsageAccessConfirmation()
+            return
+        }
+
+        Thread {
+            try {
+                val summaries = screenTimeTool.getUsageSummary(isWeekly)
+                    .filter { it.totalTimeInForeground > 0L }
+                    .sortedByDescending { it.totalTimeInForeground }
+                val totalTime = summaries.sumOf { it.totalTimeInForeground }
+                val window = if (isWeekly) "This week, from Monday to now," else "Today"
+
+                if (totalTime <= 0L) {
+                    runOnUiThread {
+                        renderState(AssistantUiState.Success("No screen-time data is available for ${if (isWeekly) "this week" else "today"} yet."))
+                    }
+                    return@Thread
+                }
+
+                val topApps = summaries.take(5).joinToString(", ") { app ->
+                    val launches = if (app.launchCount > 0) {
+                        ", opened ${app.launchCount} ${if (app.launchCount == 1) "time" else "times"}"
+                    } else {
+                        ""
+                    }
+                    "${screenTimeTool.getApplicationLabel(app.packageName)} - ${screenTimeTool.formatDuration(app.totalTimeInForeground)}$launches"
+                }
+                val message = "$window you used your phone for ${screenTimeTool.formatDuration(totalTime)}. Your top apps are: $topApps."
+                runOnUiThread {
+                    renderState(AssistantUiState.Success(message))
+                }
+            } catch (e: Exception) {
+                Log.e("AuraUsage", "Error building screen-time report", e)
+                runOnUiThread { renderState(AssistantUiState.Error("Could not retrieve the screen-time report.")) }
+            }
+        }.start()
+    }
+
     private fun handleAppLaunchCountQuery(query: AuraCommand.AppLaunchCountQuery) {
         if (!screenTimeTool.isUsageAccessEnabled()) {
             requestUsageAccessConfirmation()
@@ -1742,13 +1821,19 @@ class MainActivity : AppCompatActivity() {
         usageLimitTool.saveRule(rule)
 
         val qualifier = if (apps.size > 1) " (most likely match)" else ""
-        renderState(AssistantUiState.Success("I've set a limit of ${query.thresholdMinutes} minutes for ${chosen.label}$qualifier today. I will remind you if you exceed it."))
+        val nudgeState = if (usageLimitTool.isFocusModeActive(minutesSinceMidnight())) {
+            "I will remind you if you exceed it while focus mode is active."
+        } else {
+            "Focus mode is off right now, so nudges are paused until you turn focus mode on."
+        }
+        renderState(AssistantUiState.Success("I've set a limit of ${query.thresholdMinutes} minutes for ${chosen.label}$qualifier today. $nudgeState"))
         
         checkUsageLimits()
     }
 
     private fun checkUsageLimits() {
         if (!screenTimeTool.isUsageAccessEnabled()) return
+        if (!usageLimitTool.isFocusModeActive(minutesSinceMidnight())) return
 
         Thread {
             try {
@@ -1773,6 +1858,45 @@ class MainActivity : AppCompatActivity() {
                 Log.e("AuraUsage", "Error evaluating usage limits", e)
             }
         }.start()
+    }
+
+    private fun handleEnableFocusMode() {
+        usageLimitTool.setFocusModeEnabled(true)
+        val settings = usageLimitTool.getFocusModeSettings()
+        val window = if (settings.startMinutes != null && settings.endMinutes != null) {
+            " from ${formatMinutesOfDay(settings.startMinutes)} to ${formatMinutesOfDay(settings.endMinutes)}"
+        } else {
+            ""
+        }
+        renderState(AssistantUiState.Success("Focus mode is on$window. Usage-limit nudges are active."))
+        checkUsageLimits()
+    }
+
+    private fun handleDisableFocusMode() {
+        usageLimitTool.setFocusModeEnabled(false)
+        renderState(AssistantUiState.Success("Focus mode is off. Usage-limit nudges are paused."))
+    }
+
+    private fun handleSetFocusModeWindow(startMinutes: Int, endMinutes: Int) {
+        usageLimitTool.setFocusModeWindow(startMinutes, endMinutes)
+        renderState(AssistantUiState.Success("Focus mode is set from ${formatMinutesOfDay(startMinutes)} to ${formatMinutesOfDay(endMinutes)}. Usage-limit nudges will only play during that window."))
+        checkUsageLimits()
+    }
+
+    private fun minutesSinceMidnight(): Int {
+        val now = LocalTime.now()
+        return now.hour * 60 + now.minute
+    }
+
+    private fun formatMinutesOfDay(minutes: Int): String {
+        val hour24 = (minutes / 60) % 24
+        val minute = minutes % 60
+        val suffix = if (hour24 < 12) "AM" else "PM"
+        val hour12 = when (hour24 % 12) {
+            0 -> 12
+            else -> hour24 % 12
+        }
+        return if (minute == 0) "$hour12 $suffix" else String.format("%d:%02d %s", hour12, minute, suffix)
     }
 
     private fun renderDialoguePrompt(message: String) {
@@ -1822,19 +1946,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun handleReadScreenCommand() {
+    private fun handleReadScreenCommand(mode: ScreenReadMode) {
         if (!AuraAccessibilityService.isEnabled()) {
-            renderState(AssistantUiState.Error("I need “Accessibility” permission to read your screen. Please enable Aura in Accessibility settings."))
+            val prompt = "I need Accessibility permission to read your screen. Open Accessibility settings? Say yes or no."
+            voiceDialogueState = VoiceDialogueState.AwaitingAccessibilityConfirmation(prompt)
             auraScreen.showAccessibilityConfirmation("Enable screen reader? Aura will read what is on your screen using accessibility APIs (no screen capture required).")
+            renderDialoguePrompt(prompt)
             return
         }
 
+        pendingScreenReadRemainder = null
         renderState(AssistantUiState.Processing("Reading your screen..."))
         
         Thread {
             // Using accessibility service directly to avoid MediaProjection dialogs
-            val content = AuraAccessibilityService.get()?.getScreenContent() ?: "I cannot access your screen content right now."
-            val summary = summarizeContent(content)
+            val content = AuraAccessibilityService.get()?.getScreenContent(mode) ?: "I cannot access your screen content right now."
+            val summary = summarizeContent(content, mode)
             
             runOnUiThread {
                 speechTool.speak(summary)
@@ -1844,26 +1971,52 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleStopReadingCommand() {
         speechTool.stop()
+        pendingScreenReadRemainder = null
         renderState(AssistantUiState.Idle)
     }
 
-    private fun summarizeContent(content: String): String {
-        // Simple rule-based summarization for first version
-        if (content.length < 500) return content
+    private fun handleContinueReadingCommand() {
+        val remainder = pendingScreenReadRemainder
+        if (remainder.isNullOrBlank()) {
+            renderState(AssistantUiState.Success("There is no more screen content queued."))
+            return
+        }
+        val next = summarizeContent(remainder, ScreenReadMode.FULL)
+        speechTool.speak(next)
+    }
+
+    private fun summarizeContent(content: String, mode: ScreenReadMode): String {
+        if (content.length < 700) {
+            pendingScreenReadRemainder = null
+            return content
+        }
         
-        // Take first few "sentences" or a chunk
         val parts = content.split(". ")
-        if (parts.size <= 5) return content
+        if (parts.size <= 6) {
+            pendingScreenReadRemainder = null
+            return content
+        }
         
-        return parts.take(5).joinToString(". ") + ". There is more on the screen, but that is the main part."
+        val spokenParts = parts.take(6)
+        pendingScreenReadRemainder = parts.drop(6).joinToString(". ")
+        val suffix = when (mode) {
+            ScreenReadMode.MAIN_CONTENT -> " There is more main content. Say read more to continue."
+            ScreenReadMode.HEADINGS_ONLY -> " There are more headings. Say read more to continue."
+            ScreenReadMode.LINKS_ONLY -> " There are more links. Say read more to continue."
+            ScreenReadMode.FULL -> " There is more on the screen. Say read more to continue."
+        }
+        return spokenParts.joinToString(". ") + "." + suffix
     }
 
     private fun cancelPendingAccessibility() {
         auraScreen.hideAccessibilityConfirmation()
+        clearVoiceDialogue()
         renderState(AssistantUiState.Idle)
     }
 
     private fun openAccessibilitySettings() {
+        auraScreen.hideAccessibilityConfirmation()
+        clearVoiceDialogue()
         try {
             val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             startActivity(intent)

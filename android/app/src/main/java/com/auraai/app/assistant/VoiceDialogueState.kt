@@ -63,4 +63,8 @@ sealed interface VoiceDialogueState {
     data class AwaitingUsageAccessConfirmation(
         val prompt: String
     ) : VoiceDialogueState
+
+    data class AwaitingAccessibilityConfirmation(
+        val prompt: String
+    ) : VoiceDialogueState
 }
