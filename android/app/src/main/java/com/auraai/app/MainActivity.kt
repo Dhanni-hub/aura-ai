@@ -14,6 +14,7 @@ import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import com.auraai.app.accessibility.AuraAccessibilityService
 import com.auraai.app.assistant.AssistantUiState
 import com.auraai.app.assistant.VoiceDialogueInterpreter
 import com.auraai.app.assistant.VoiceDialogueResponse
@@ -239,6 +240,8 @@ class MainActivity : AppCompatActivity() {
             onCancelReminder = { cancelPendingReminder() },
             onConfirmUsageAccess = { openUsageAccessSettings() },
             onCancelUsageAccess = { cancelPendingUsageAccess() },
+            onConfirmAccessibility = { openAccessibilitySettings() },
+            onCancelAccessibility = { cancelPendingAccessibility() },
             onToggleVoice = { toggleVoice() },
             onStartVoiceInput = { requestVoiceInput() },
             onToggleOverlay = { enabled -> toggleOverlay(enabled) },
@@ -677,6 +680,7 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideSmsConfirmation()
         auraScreen.hideAddContactConfirmation()
         auraScreen.hideDirectContactCreationConfirmation()
+        auraScreen.hideAccessibilityConfirmation()
         auraScreen.hideReminderConfirmation()
         pendingAppChoices = emptyList()
         pendingContactChoices = emptyList()
@@ -701,11 +705,19 @@ class MainActivity : AppCompatActivity() {
 
         try {
             when (val command = commandRouter.route(input)) {
-                AuraCommand.TurnFlashlightOn -> {
+                is AuraCommand.ReadScreen -> {
+                    auraScreen.clearCommandInput()
+                    handleReadScreenCommand()
+                }
+                is AuraCommand.StopReading -> {
+                    auraScreen.clearCommandInput()
+                    handleStopReadingCommand()
+                }
+                is AuraCommand.TurnFlashlightOn -> {
                     auraScreen.clearCommandInput()
                     requestFlashlightChange(true)
                 }
-                AuraCommand.TurnFlashlightOff -> {
+                is AuraCommand.TurnFlashlightOff -> {
                     auraScreen.clearCommandInput()
                     requestFlashlightChange(false)
                 }
@@ -1801,6 +1813,55 @@ class MainActivity : AppCompatActivity() {
         // Always try to re-arm hotword when in Idle state
         if (state is AssistantUiState.Idle && isHotwordEnabled) {
             voiceInputTool.startHotwordListening()
+        }
+    }
+
+    private fun handleReadScreenCommand() {
+        if (!AuraAccessibilityService.isEnabled()) {
+            renderState(AssistantUiState.Error("I need “Accessibility” permission to read your screen. Please enable Aura in Accessibility settings."))
+            auraScreen.showAccessibilityConfirmation("Enable screen reader? Aura needs accessibility permission to read what is on your screen.")
+            return
+        }
+
+        renderState(AssistantUiState.Processing("Reading your screen..."))
+        
+        Thread {
+            val content = AuraAccessibilityService.get()?.getScreenContent() ?: "I cannot access your screen content right now."
+            val summary = summarizeContent(content)
+            
+            runOnUiThread {
+                speechTool.speak(summary)
+            }
+        }.start()
+    }
+
+    private fun handleStopReadingCommand() {
+        speechTool.stop()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun summarizeContent(content: String): String {
+        // Simple rule-based summarization for first version
+        if (content.length < 500) return content
+        
+        // Take first few "sentences" or a chunk
+        val parts = content.split(". ")
+        if (parts.size <= 5) return content
+        
+        return parts.take(5).joinToString(". ") + ". There is more on the screen, but that is the main part."
+    }
+
+    private fun cancelPendingAccessibility() {
+        auraScreen.hideAccessibilityConfirmation()
+        renderState(AssistantUiState.Idle)
+    }
+
+    private fun openAccessibilitySettings() {
+        try {
+            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+            startActivity(intent)
+        } catch (e: Exception) {
+            renderState(AssistantUiState.Error("Could not open accessibility settings."))
         }
     }
 }

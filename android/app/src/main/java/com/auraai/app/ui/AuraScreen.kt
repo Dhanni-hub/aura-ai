@@ -44,6 +44,8 @@ class AuraScreen(
     onCancelReminder: () -> Unit,
     onConfirmUsageAccess: () -> Unit,
     onCancelUsageAccess: () -> Unit,
+    onConfirmAccessibility: () -> Unit,
+    onCancelAccessibility: () -> Unit,
     onToggleVoice: () -> Unit,
     onStartVoiceInput: () -> Unit,
     onToggleOverlay: (Boolean) -> Unit,
@@ -278,6 +280,28 @@ class AuraScreen(
         setOnClickListener { onCancelDirectContactCreation() }
     }
 
+    private val accessibilityConfirmationText = TextView(context).apply {
+        textSize = 16f
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setTextColor(textColor)
+        setPadding(dp(16), dp(20), dp(16), dp(8))
+    }
+
+    private val confirmAccessibilityButton = Button(context).apply {
+        text = "Open Settings"
+        visibility = View.GONE
+        stylePrimaryButton(this)
+        setOnClickListener { onConfirmAccessibility() }
+    }
+
+    private val cancelAccessibilityButton = Button(context).apply {
+        text = "Cancel"
+        visibility = View.GONE
+        styleSecondaryButton(this)
+        setOnClickListener { onCancelAccessibility() }
+    }
+
     private val reminderConfirmationText = TextView(context).apply {
         textSize = 16f
         gravity = Gravity.CENTER
@@ -326,6 +350,12 @@ class AuraScreen(
             text = if (isEnabled) "Disable Hotword" else "Enable Hotword"
             onToggleHotword(isEnabled)
         }
+    }
+
+    private val accessibilityButton = Button(context).apply {
+        text = "Screen Reader Settings"
+        styleSecondaryButton(this)
+        setOnClickListener { onConfirmAccessibility() }
     }
 
     private val tapToTalkButton = Button(context).apply {
@@ -424,6 +454,7 @@ class AuraScreen(
         addView(voiceButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         addView(overlayButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         addView(hotwordButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        addView(accessibilityButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         
         addView(appChoiceTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(appChoiceContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
@@ -464,6 +495,7 @@ class AuraScreen(
         addCard(smsConfirmationText, confirmSmsButton, cancelSmsButton)
         addCard(addContactConfirmationText, confirmAddContactButton, cancelAddContactButton)
         addCard(directContactCreationConfirmationText, confirmDirectContactCreationButton, cancelDirectContactCreationButton)
+        addCard(accessibilityConfirmationText, confirmAccessibilityButton, cancelAccessibilityButton)
         addCard(reminderConfirmationText, confirmReminderButton, cancelReminderButton)
     }
 
@@ -735,6 +767,23 @@ class AuraScreen(
         directContactCreationConfirmationText.visibility = View.GONE
         confirmDirectContactCreationButton.visibility = View.GONE
         cancelDirectContactCreationButton.visibility = View.GONE
+    }
+
+    fun showAccessibilityConfirmation(message: String) {
+        accessibilityConfirmationText.text = message
+        accessibilityConfirmationText.visibility = View.VISIBLE
+        confirmAccessibilityButton.visibility = View.VISIBLE
+        cancelAccessibilityButton.visibility = View.VISIBLE
+
+        rootView.post {
+            rootView.smoothScrollTo(0, accessibilityConfirmationText.top)
+        }
+    }
+
+    fun hideAccessibilityConfirmation() {
+        accessibilityConfirmationText.visibility = View.GONE
+        confirmAccessibilityButton.visibility = View.GONE
+        cancelAccessibilityButton.visibility = View.GONE
     }
 
     fun showReminderConfirmation(message: String) {

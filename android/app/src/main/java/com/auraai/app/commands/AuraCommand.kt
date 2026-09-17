@@ -90,6 +90,10 @@ sealed interface AuraCommand {
         val thresholdMinutes: Int
     ) : AuraCommand
 
+    data object ReadScreen : AuraCommand
+
+    data object StopReading : AuraCommand
+
     data object Empty : AuraCommand
 
     data object Unsupported : AuraCommand

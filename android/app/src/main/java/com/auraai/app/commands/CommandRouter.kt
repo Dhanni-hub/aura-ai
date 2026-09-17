@@ -14,6 +14,10 @@ class CommandRouter {
         }
 
         return when {
+            isReadScreenCommand(command) -> AuraCommand.ReadScreen
+
+            isStopReadingCommand(command) -> AuraCommand.StopReading
+
             command.startsWith("remind me if i use ") || command.contains("spend more than") || command.startsWith("limit my ") -> {
                 parseUsageLimitCommand(command) ?: AuraCommand.Unsupported
             }
@@ -694,5 +698,28 @@ class CommandRouter {
         }
 
         return null
+    }
+
+    private fun isReadScreenCommand(command: String): Boolean {
+        return command in setOf(
+            "read this screen",
+            "read screen",
+            "what's on my screen",
+            "what's on the screen",
+            "summarize this page",
+            "summarize the page",
+            "read the article out loud",
+            "read the page"
+        )
+    }
+
+    private fun isStopReadingCommand(command: String): Boolean {
+        return command in setOf(
+            "stop reading",
+            "cancel reading",
+            "be quiet",
+            "shut up",
+            "stop"
+        )
     }
 }
