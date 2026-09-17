@@ -11,7 +11,9 @@ class SpeechTool(
     context: Context,
     private val onReady: () -> Unit = {},
     private val onUnavailable: () -> Unit = {},
-    private val onListenAfterSpeech: () -> Unit = {}
+    private val onListenAfterSpeech: () -> Unit = {},
+    private val onSpeechStarted: () -> Unit = {},
+    private val onSpeechFinished: () -> Unit = {}
 ) : TextToSpeech.OnInitListener {
 
     private val appContext = context.applicationContext
@@ -57,13 +59,17 @@ class SpeechTool(
 
         engine.setOnUtteranceProgressListener(
             object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String) = Unit
+                override fun onStart(utteranceId: String) {
+                    onSpeechStarted()
+                }
 
                 override fun onDone(utteranceId: String) {
+                    onSpeechFinished()
                     handleUtteranceFinished(utteranceId)
                 }
 
                 override fun onError(utteranceId: String) {
+                    onSpeechFinished()
                     handleUtteranceFinished(utteranceId)
                 }
 
@@ -71,6 +77,7 @@ class SpeechTool(
                     utteranceId: String,
                     errorCode: Int
                 ) {
+                    onSpeechFinished()
                     handleUtteranceFinished(utteranceId)
                 }
 
@@ -78,6 +85,7 @@ class SpeechTool(
                     utteranceId: String,
                     interrupted: Boolean
                 ) {
+                    onSpeechFinished()
                     if (!interrupted) {
                         handleUtteranceFinished(utteranceId)
                     }

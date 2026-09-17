@@ -38,6 +38,7 @@ import com.auraai.app.tools.reminders.ReminderTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.ui.AuraScreen
+import com.auraai.app.ui.VoiceInputState
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -260,6 +261,16 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     scheduleAutomaticListening()
                 }
+            },
+            onSpeechStarted = {
+                runOnUiThread {
+                    auraScreen.updateVoiceInputButton(VoiceInputState.SPEAKING)
+                }
+            },
+            onSpeechFinished = {
+                runOnUiThread {
+                    auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
+                }
             }
         )
 
@@ -267,13 +278,13 @@ class MainActivity : AppCompatActivity() {
             context = this,
             onListeningStarted = {
                 runOnUiThread {
-                    auraScreen.updateVoiceInputButton(true)
+                    auraScreen.updateVoiceInputButton(VoiceInputState.LISTENING)
                     auraScreen.showStatus("Listening...")
                 }
             },
             onListeningFinished = {
                 runOnUiThread {
-                    auraScreen.updateVoiceInputButton(false)
+                    auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
                 }
             },
             onTranscriptReceived = { transcript ->
@@ -1677,6 +1688,9 @@ class MainActivity : AppCompatActivity() {
             is AssistantUiState.Error -> state.message
         }
         auraScreen.showStatus(message)
+        if (state is AssistantUiState.Success) {
+            auraScreen.showToast(message)
+        }
         if (state !is AssistantUiState.Idle) speechTool.speak(message)
     }
 }
