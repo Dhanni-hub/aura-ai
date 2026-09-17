@@ -1,9 +1,15 @@
 ﻿package com.auraai.app
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -39,6 +45,7 @@ import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.ui.AuraScreen
 import com.auraai.app.ui.VoiceInputState
+import com.auraai.app.service.AuraOverlayService
 import java.time.LocalDate
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -89,6 +96,21 @@ class MainActivity : AppCompatActivity() {
     private var voiceDialogueState: VoiceDialogueState = VoiceDialogueState.None
     private var shouldAutoListen = false
     private var isDestroyedForAura = false
+    private var isHotwordEnabled = true
+
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                Log.d("AuraUsage", "Screen off: pausing hotword detection")
+                voiceInputTool.stopListening()
+            } else if (intent?.action == Intent.ACTION_SCREEN_ON) {
+                Log.d("AuraUsage", "Screen on: re-arming hotword detection")
+                if (isHotwordEnabled && voiceDialogueState == VoiceDialogueState.None) {
+                    voiceInputTool.startHotwordListening()
+                }
+            }
+        }
+    }
 
     private val cameraPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -219,6 +241,8 @@ class MainActivity : AppCompatActivity() {
             onCancelUsageAccess = { cancelPendingUsageAccess() },
             onToggleVoice = { toggleVoice() },
             onStartVoiceInput = { requestVoiceInput() },
+            onToggleOverlay = { enabled -> toggleOverlay(enabled) },
+            onToggleHotword = { enabled -> toggleHotword(enabled) },
             onAppSelected = { app -> handleSelectedApp(app) },
             onContactSelected = { match -> handleSelectedContact(match) }
         )
@@ -295,17 +319,80 @@ class MainActivity : AppCompatActivity() {
                     shouldAutoListen = false
                     renderState(AssistantUiState.Error(message))
                 }
+            },
+            onHotwordDetected = {
+                runOnUiThread {
+                    requestVoiceInput()
+                }
             }
         )
 
         setContentView(auraScreen.rootView)
         renderState(AssistantUiState.Idle)
         checkUsageLimits()
+        handleIntent(intent)
+
+        val filter = IntentFilter()
+        filter.addAction(Intent.ACTION_SCREEN_ON)
+        filter.addAction(Intent.ACTION_SCREEN_OFF)
+        registerReceiver(screenStateReceiver, filter)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        intent?.let { handleIntent(it) }
+    }
+
+    private fun handleIntent(intent: Intent) {
+        if (intent.getBooleanExtra(AuraOverlayService.EXTRA_START_LISTENING, false)) {
+            requestVoiceInput()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (isHotwordEnabled) {
+            voiceInputTool.startHotwordListening()
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        voiceInputTool.stopListening()
+    }
+
+    private fun toggleOverlay(enabled: Boolean) {
+        if (enabled) {
+            if (!Settings.canDrawOverlays(this)) {
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                startActivity(intent)
+                auraScreen.showToast("Please grant 'Display over other apps' permission.")
+            } else {
+                val intent = Intent(this, AuraOverlayService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(intent)
+                } else {
+                    startService(intent)
+                }
+            }
+        } else {
+            stopService(Intent(this, AuraOverlayService::class.java))
+        }
+    }
+
+    private fun toggleHotword(enabled: Boolean) {
+        isHotwordEnabled = enabled
+        if (enabled) {
+            voiceInputTool.startHotwordListening()
+        } else {
+            voiceInputTool.stopListening()
+        }
     }
 
     override fun onDestroy() {
         isDestroyedForAura = true
         shouldAutoListen = false
+        unregisterReceiver(screenStateReceiver)
         flashlightTool.release()
         speechTool.release()
         voiceInputTool.release()
@@ -1688,9 +1775,32 @@ class MainActivity : AppCompatActivity() {
             is AssistantUiState.Error -> state.message
         }
         auraScreen.showStatus(message)
+
         if (state is AssistantUiState.Success) {
             auraScreen.showToast(message)
         }
-        if (state !is AssistantUiState.Idle) speechTool.speak(message)
+
+        // Only speak for meaningful outcomes or errors, not for purely internal status updates
+        val shouldSpeak = state is AssistantUiState.Success || 
+                         state is AssistantUiState.Error || 
+                         (state is AssistantUiState.Processing && !message.contains("Listening", ignoreCase = true))
+
+        if (shouldSpeak) {
+            speechTool.speak(message)
+        }
+
+        // Automatically return to Idle after a success/error message to re-arm hotword detection
+        if (state is AssistantUiState.Success || state is AssistantUiState.Error) {
+            auraScreen.rootView.postDelayed({
+                if (!isDestroyedForAura && voiceDialogueState == VoiceDialogueState.None) {
+                    renderState(AssistantUiState.Idle)
+                }
+            }, 5000) // 5 second visible confirmation before returning to idle
+        }
+
+        // Always try to re-arm hotword when in Idle state
+        if (state is AssistantUiState.Idle && isHotwordEnabled) {
+            voiceInputTool.startHotwordListening()
+        }
     }
 }

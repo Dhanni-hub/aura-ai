@@ -46,6 +46,8 @@ class AuraScreen(
     onCancelUsageAccess: () -> Unit,
     onToggleVoice: () -> Unit,
     onStartVoiceInput: () -> Unit,
+    onToggleOverlay: (Boolean) -> Unit,
+    onToggleHotword: (Boolean) -> Unit,
     private val onAppSelected: (LaunchableApp) -> Unit,
     private val onContactSelected: (ContactMatch) -> Unit
 ) {
@@ -304,6 +306,28 @@ class AuraScreen(
         setOnClickListener { onToggleVoice() }
     }
 
+    private val overlayButton = Button(context).apply {
+        text = "Show Floating Control"
+        styleSecondaryButton(this)
+        var isEnabled = false
+        setOnClickListener {
+            isEnabled = !isEnabled
+            text = if (isEnabled) "Hide Floating Control" else "Show Floating Control"
+            onToggleOverlay(isEnabled)
+        }
+    }
+
+    private val hotwordButton = Button(context).apply {
+        text = "Disable Hotword"
+        styleSecondaryButton(this)
+        var isEnabled = true
+        setOnClickListener {
+            isEnabled = !isEnabled
+            text = if (isEnabled) "Disable Hotword" else "Enable Hotword"
+            onToggleHotword(isEnabled)
+        }
+    }
+
     private val tapToTalkButton = Button(context).apply {
         text = "Tap to Talk"
         stylePrimaryButton(this)
@@ -398,6 +422,8 @@ class AuraScreen(
         addView(tapToTalkButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
         addView(helpText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(voiceButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        addView(overlayButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        addView(hotwordButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
         
         addView(appChoiceTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(appChoiceContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
