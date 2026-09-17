@@ -98,6 +98,7 @@ class MainActivity : AppCompatActivity() {
     private var shouldAutoListen = false
     private var isDestroyedForAura = false
     private var isHotwordEnabled = true
+    private var isHotwordTriggered = false
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -297,6 +298,10 @@ class MainActivity : AppCompatActivity() {
             onSpeechFinished = {
                 runOnUiThread {
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
+                    if (isHotwordTriggered) {
+                        isHotwordTriggered = false
+                        requestVoiceInput()
+                    }
                 }
             }
         )
@@ -325,7 +330,8 @@ class MainActivity : AppCompatActivity() {
             },
             onHotwordDetected = {
                 runOnUiThread {
-                    requestVoiceInput()
+                    isHotwordTriggered = true
+                    speechTool.speak("I'm listening.")
                 }
             }
         )
@@ -1819,13 +1825,14 @@ class MainActivity : AppCompatActivity() {
     private fun handleReadScreenCommand() {
         if (!AuraAccessibilityService.isEnabled()) {
             renderState(AssistantUiState.Error("I need “Accessibility” permission to read your screen. Please enable Aura in Accessibility settings."))
-            auraScreen.showAccessibilityConfirmation("Enable screen reader? Aura needs accessibility permission to read what is on your screen.")
+            auraScreen.showAccessibilityConfirmation("Enable screen reader? Aura will read what is on your screen using accessibility APIs (no screen capture required).")
             return
         }
 
         renderState(AssistantUiState.Processing("Reading your screen..."))
         
         Thread {
+            // Using accessibility service directly to avoid MediaProjection dialogs
             val content = AuraAccessibilityService.get()?.getScreenContent() ?: "I cannot access your screen content right now."
             val summary = summarizeContent(content)
             
