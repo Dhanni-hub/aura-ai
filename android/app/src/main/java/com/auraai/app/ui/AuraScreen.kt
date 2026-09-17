@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -23,8 +24,6 @@ enum class VoiceInputState {
 
 class AuraScreen(
     private val context: Context,
-    onTurnOnFlashlight: () -> Unit,
-    onTurnOffFlashlight: () -> Unit,
     onRunTypedCommand: (String) -> Unit,
     onConfirmAlarm: () -> Unit,
     onCancelAlarm: () -> Unit,
@@ -46,15 +45,12 @@ class AuraScreen(
     onCancelUsageAccess: () -> Unit,
     onConfirmAccessibility: () -> Unit,
     onCancelAccessibility: () -> Unit,
-    onToggleVoice: () -> Unit,
     onStartVoiceInput: () -> Unit,
-    onToggleOverlay: (Boolean) -> Unit,
-    onToggleHotword: (Boolean) -> Unit,
+    onOpenSettings: () -> Unit,
     private val onAppSelected: (LaunchableApp) -> Unit,
     private val onContactSelected: (ContactMatch) -> Unit
 ) {
     private val isDarkMode = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-
     private val primaryColor = Color.rgb(108, 77, 255)
     private val surfaceColor = if (isDarkMode) Color.rgb(45, 45, 48) else Color.rgb(245, 246, 250)
     private val textColor = if (isDarkMode) Color.WHITE else Color.rgb(30, 30, 30)
@@ -62,7 +58,7 @@ class AuraScreen(
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 
-    private fun createRoundedDrawable(color: Int, radius: Float): GradientDrawable {
+    private fun rounded(color: Int, radius: Float): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radius * context.resources.displayMetrics.density
@@ -70,369 +66,188 @@ class AuraScreen(
         }
     }
 
+    private fun oval(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+        }
+    }
+
     private fun stylePrimaryButton(button: Button) {
-        button.background = createRoundedDrawable(primaryColor, 12f)
+        button.background = rounded(primaryColor, 8f)
         button.setTextColor(Color.WHITE)
         button.isAllCaps = false
-        button.setPadding(dp(24), dp(12), dp(24), dp(12))
+        button.setPadding(dp(18), dp(10), dp(18), dp(10))
     }
 
     private fun styleSecondaryButton(button: Button) {
         val bgColor = if (isDarkMode) Color.rgb(60, 60, 64) else Color.LTGRAY
-        button.background = createRoundedDrawable(bgColor, 12f)
+        button.background = rounded(bgColor, 8f)
         button.setTextColor(textColor)
         button.isAllCaps = false
-        button.setPadding(dp(20), dp(10), dp(20), dp(10))
+        button.setPadding(dp(18), dp(10), dp(18), dp(10))
     }
 
     private val commandInput = EditText(context).apply {
-        hint = "Ask Aura or type a command..."
-        textSize = 16f
+        hint = "Type a command"
+        textSize = 15f
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_DONE
-        background = createRoundedDrawable(surfaceColor, 8f)
-        setPadding(dp(16), dp(12), dp(16), dp(12))
+        background = rounded(surfaceColor, 8f)
+        setPadding(dp(14), dp(10), dp(14), dp(10))
         setTextColor(textColor)
         setHintTextColor(Color.GRAY)
     }
 
     val statusText = TextView(context).apply {
         text = "Ready to help."
-        textSize = 18f
+        textSize = 15f
         gravity = Gravity.CENTER
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
         setTextColor(textColor)
-        setPadding(dp(24), dp(24), dp(24), dp(24))
-    }
-
-    private val usageAccessConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmUsageAccessButton = Button(context).apply {
-        text = "Open Settings"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmUsageAccess() }
-    }
-
-    private val cancelUsageAccessButton = Button(context).apply {
-        text = "Cancel"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelUsageAccess() }
-    }
-
-    private val alarmConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmAlarmButton = Button(context).apply {
-        text = "Confirm Alarm"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmAlarm() }
-    }
-
-    private val cancelAlarmButton = Button(context).apply {
-        text = "Cancel Alarm"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelAlarm() }
-    }
-
-    private val callConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmCallButton = Button(context).apply {
-        text = "Call Now"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmCall() }
-    }
-
-    private val cancelCallButton = Button(context).apply {
-        text = "Cancel Call"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelCall() }
-    }
-
-    private val appManagementConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmAppManagementButton = Button(context).apply {
-        text = "Open App Settings"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmAppManagement() }
-    }
-
-    private val cancelAppManagementButton = Button(context).apply {
-        text = "Cancel"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelAppManagement() }
-    }
-
-    private val messageConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmMessageButton = Button(context).apply {
-        text = "Open SMS Draft"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmMessage() }
-    }
-
-    private val cancelMessageButton = Button(context).apply {
-        text = "Cancel Message"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelMessage() }
-    }
-
-    private val smsConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmSmsButton = Button(context).apply {
-        text = "Send Message"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmSms() }
-    }
-
-    private val cancelSmsButton = Button(context).apply {
-        text = "Cancel"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelSms() }
-    }
-
-    private val addContactConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmAddContactButton = Button(context).apply {
-        text = "Open Contact Editor"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmAddContact() }
-    }
-
-    private val cancelAddContactButton = Button(context).apply {
-        text = "Cancel Contact"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelAddContact() }
-    }
-
-    private val directContactCreationConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmDirectContactCreationButton = Button(context).apply {
-        text = "Create Contact"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmDirectContactCreation() }
-    }
-
-    private val cancelDirectContactCreationButton = Button(context).apply {
-        text = "Cancel"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelDirectContactCreation() }
-    }
-
-    private val accessibilityConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmAccessibilityButton = Button(context).apply {
-        text = "Open Settings"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmAccessibility() }
-    }
-
-    private val cancelAccessibilityButton = Button(context).apply {
-        text = "Cancel"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelAccessibility() }
-    }
-
-    private val reminderConfirmationText = TextView(context).apply {
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
-    }
-
-    private val confirmReminderButton = Button(context).apply {
-        text = "Create Reminder"
-        visibility = View.GONE
-        stylePrimaryButton(this)
-        setOnClickListener { onConfirmReminder() }
-    }
-
-    private val cancelReminderButton = Button(context).apply {
-        text = "Cancel Reminder"
-        visibility = View.GONE
-        styleSecondaryButton(this)
-        setOnClickListener { onCancelReminder() }
-    }
-
-    private val voiceButton = Button(context).apply {
-        text = "Mute Voice"
-        styleSecondaryButton(this)
-        setOnClickListener { onToggleVoice() }
-    }
-
-    private val overlayButton = Button(context).apply {
-        text = "Show Floating Control"
-        styleSecondaryButton(this)
-        var isEnabled = false
-        setOnClickListener {
-            isEnabled = !isEnabled
-            text = if (isEnabled) "Hide Floating Control" else "Show Floating Control"
-            onToggleOverlay(isEnabled)
-        }
-    }
-
-    private val hotwordButton = Button(context).apply {
-        text = "Disable Hotword"
-        styleSecondaryButton(this)
-        var isEnabled = true
-        setOnClickListener {
-            isEnabled = !isEnabled
-            text = if (isEnabled) "Disable Hotword" else "Enable Hotword"
-            onToggleHotword(isEnabled)
-        }
-    }
-
-    private val accessibilityButton = Button(context).apply {
-        text = "Screen Reader Settings"
-        styleSecondaryButton(this)
-        setOnClickListener { onConfirmAccessibility() }
+        setPadding(dp(16), dp(10), dp(16), dp(10))
     }
 
     private val tapToTalkButton = Button(context).apply {
-        text = "Tap to Talk"
-        stylePrimaryButton(this)
+        text = "Tap\nto Talk"
+        textSize = 20f
+        gravity = Gravity.CENTER
+        background = oval(primaryColor)
+        setTextColor(Color.WHITE)
+        isAllCaps = false
         setOnClickListener { onStartVoiceInput() }
     }
 
-    private val appChoiceTitle = TextView(context).apply {
-        text = "Choose an app"
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
+    private val settingsButton = Button(context).apply {
+        text = "⚙"
+        textSize = 22f
+        background = oval(surfaceColor)
         setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
+        isAllCaps = false
+        setOnClickListener { onOpenSettings() }
     }
 
-    private val appChoiceContainer = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        visibility = View.GONE
-        setPadding(dp(8), dp(0), dp(8), dp(0))
+    private val appChoiceTitle = promptTitle("Choose an app")
+    private val appChoiceContainer = choiceContainer()
+    private val contactChoiceTitle = promptTitle("Choose a contact")
+    private val contactChoiceContainer = choiceContainer()
+
+    private val usageAccessConfirmationText = hiddenPrompt()
+    private val confirmUsageAccessButton = actionButton("Open Settings", onConfirmUsageAccess)
+    private val cancelUsageAccessButton = secondaryActionButton("Cancel", onCancelUsageAccess)
+    private val alarmConfirmationText = hiddenPrompt()
+    private val confirmAlarmButton = actionButton("Confirm Alarm", onConfirmAlarm)
+    private val cancelAlarmButton = secondaryActionButton("Cancel Alarm", onCancelAlarm)
+    private val callConfirmationText = hiddenPrompt()
+    private val confirmCallButton = actionButton("Call Now", onConfirmCall)
+    private val cancelCallButton = secondaryActionButton("Cancel Call", onCancelCall)
+    private val appManagementConfirmationText = hiddenPrompt()
+    private val confirmAppManagementButton = actionButton("Open App Settings", onConfirmAppManagement)
+    private val cancelAppManagementButton = secondaryActionButton("Cancel", onCancelAppManagement)
+    private val messageConfirmationText = hiddenPrompt()
+    private val confirmMessageButton = actionButton("Open SMS Draft", onConfirmMessage)
+    private val cancelMessageButton = secondaryActionButton("Cancel Message", onCancelMessage)
+    private val smsConfirmationText = hiddenPrompt()
+    private val confirmSmsButton = actionButton("Send Message", onConfirmSms)
+    private val cancelSmsButton = secondaryActionButton("Cancel", onCancelSms)
+    private val addContactConfirmationText = hiddenPrompt()
+    private val confirmAddContactButton = actionButton("Open Contact Editor", onConfirmAddContact)
+    private val cancelAddContactButton = secondaryActionButton("Cancel Contact", onCancelAddContact)
+    private val directContactCreationConfirmationText = hiddenPrompt()
+    private val confirmDirectContactCreationButton = actionButton("Create Contact", onConfirmDirectContactCreation)
+    private val cancelDirectContactCreationButton = secondaryActionButton("Cancel", onCancelDirectContactCreation)
+    private val accessibilityConfirmationText = hiddenPrompt()
+    private val confirmAccessibilityButton = actionButton("Open Settings", onConfirmAccessibility)
+    private val cancelAccessibilityButton = secondaryActionButton("Cancel", onCancelAccessibility)
+    private val reminderConfirmationText = hiddenPrompt()
+    private val confirmReminderButton = actionButton("Create Reminder", onConfirmReminder)
+    private val cancelReminderButton = secondaryActionButton("Cancel Reminder", onCancelReminder)
+
+    private fun promptTitle(title: String): TextView {
+        return TextView(context).apply {
+            text = title
+            textSize = 16f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setTextColor(textColor)
+            setPadding(dp(16), dp(20), dp(16), dp(8))
+        }
     }
 
-    private val contactChoiceTitle = TextView(context).apply {
-        text = "Choose a contact"
-        textSize = 16f
-        gravity = Gravity.CENTER
-        visibility = View.GONE
-        setTextColor(textColor)
-        setPadding(dp(16), dp(20), dp(16), dp(8))
+    private fun hiddenPrompt(): TextView {
+        return TextView(context).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setTextColor(textColor)
+            setPadding(dp(16), dp(20), dp(16), dp(8))
+        }
     }
 
-    private val contactChoiceContainer = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        visibility = View.GONE
-        setPadding(dp(8), dp(0), dp(8), dp(0))
+    private fun choiceContainer(): LinearLayout {
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+    }
+
+    private fun actionButton(textValue: String, onClick: () -> Unit): Button {
+        return Button(context).apply {
+            text = textValue
+            visibility = View.GONE
+            stylePrimaryButton(this)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun secondaryActionButton(textValue: String, onClick: () -> Unit): Button {
+        return Button(context).apply {
+            text = textValue
+            visibility = View.GONE
+            styleSecondaryButton(this)
+            setOnClickListener { onClick() }
+        }
     }
 
     private val contentView = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(24), dp(24), dp(24), dp(24))
+        setPadding(dp(20), dp(20), dp(20), dp(24))
 
-        val titleText = TextView(context).apply {
-            text = "Aura AI"
-            textSize = 28f
-            gravity = Gravity.CENTER
-            setTextColor(primaryColor)
-            setPadding(dp(24), dp(24), dp(24), dp(16))
+        val topBar = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply {
+                text = "Aura"
+                textSize = 24f
+                setTextColor(primaryColor)
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
 
-        val orbContainer = FrameLayout(context)
-        val orbText = TextView(context).apply {
-            text = "A"
-            textSize = 48f
+        val hintText = TextView(context).apply {
+            text = "Tap or say 'Hey Aura'"
+            textSize = 14f
             gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = createRoundedDrawable(primaryColor, dp(60).toFloat())
-            val size = dp(120)
-            setPadding(0, 0, 0, 0)
-            width = size
-            height = size
+            setTextColor(Color.GRAY)
+            setPadding(dp(16), dp(10), dp(16), dp(8))
         }
-        orbContainer.addView(orbText, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
-        val runCommandButton = Button(context).apply {
-            text = "Run Command"
+        val sendButton = Button(context).apply {
+            text = "Send"
             stylePrimaryButton(this)
             setOnClickListener { onRunTypedCommand(commandInput.text.toString()) }
         }
 
-        val helpText = TextView(context).apply {
-            text = "Try: “send a message”. Aura will ask who to message and what to say."
-            textSize = 14f
-            gravity = Gravity.CENTER
-            setTextColor(Color.GRAY)
-            setPadding(dp(16), dp(20), dp(16), dp(12))
+        val typedRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(commandInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            addView(sendButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(8)
+            })
         }
 
         commandInput.setOnEditorActionListener { _, actionId, _ ->
@@ -444,72 +259,59 @@ class AuraScreen(
             }
         }
 
-        addView(titleText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(orbContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
-        addView(statusText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(24) })
-        addView(commandInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
-        addView(runCommandButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-        addView(tapToTalkButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) })
-        addView(helpText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(voiceButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        addView(overlayButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        addView(hotwordButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        addView(accessibilityButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-        
+        addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(FrameLayout(context).apply {
+            addView(tapToTalkButton, FrameLayout.LayoutParams(dp(184), dp(184), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            topMargin = dp(24)
+        })
+        addView(hintText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(statusText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(typedRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(10)
+        })
+
         addView(appChoiceTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(appChoiceContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(contactChoiceTitle, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(contactChoiceContainer, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        val addCard = { text: View, b1: View, b2: View ->
-            val card = LinearLayout(context).apply {
-                orientation = LinearLayout.VERTICAL
-                background = createRoundedDrawable(surfaceColor, 16f)
-                setPadding(dp(16), dp(16), dp(16), dp(16))
-            }
-            card.addView(text)
-            card.addView(b1, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
-            card.addView(b2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            
-            val wrapper = FrameLayout(context).apply {
-                setPadding(dp(0), dp(16), dp(0), dp(16))
-                visibility = View.GONE
-            }
-            wrapper.addView(card)
-            
-            val observer = object : View.OnLayoutChangeListener {
-                override fun onLayoutChange(v: View?, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
-                    wrapper.visibility = if (text.visibility == View.VISIBLE) View.VISIBLE else View.GONE
-                }
-            }
-            text.addOnLayoutChangeListener(observer)
+        addConfirmationCard(usageAccessConfirmationText, confirmUsageAccessButton, cancelUsageAccessButton)
+        addConfirmationCard(alarmConfirmationText, confirmAlarmButton, cancelAlarmButton)
+        addConfirmationCard(callConfirmationText, confirmCallButton, cancelCallButton)
+        addConfirmationCard(appManagementConfirmationText, confirmAppManagementButton, cancelAppManagementButton)
+        addConfirmationCard(messageConfirmationText, confirmMessageButton, cancelMessageButton)
+        addConfirmationCard(smsConfirmationText, confirmSmsButton, cancelSmsButton)
+        addConfirmationCard(addContactConfirmationText, confirmAddContactButton, cancelAddContactButton)
+        addConfirmationCard(directContactCreationConfirmationText, confirmDirectContactCreationButton, cancelDirectContactCreationButton)
+        addConfirmationCard(accessibilityConfirmationText, confirmAccessibilityButton, cancelAccessibilityButton)
+        addConfirmationCard(reminderConfirmationText, confirmReminderButton, cancelReminderButton)
+    }
 
-            addView(wrapper, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    private fun LinearLayout.addConfirmationCard(text: View, primary: View, secondary: View) {
+        val wrapper = FrameLayout(context).apply {
+            setPadding(0, dp(16), 0, dp(16))
+            visibility = View.GONE
         }
-
-        addCard(usageAccessConfirmationText, confirmUsageAccessButton, cancelUsageAccessButton)
-        addCard(alarmConfirmationText, confirmAlarmButton, cancelAlarmButton)
-        addCard(callConfirmationText, confirmCallButton, cancelCallButton)
-        addCard(appManagementConfirmationText, confirmAppManagementButton, cancelAppManagementButton)
-        addCard(messageConfirmationText, confirmMessageButton, cancelMessageButton)
-        addCard(smsConfirmationText, confirmSmsButton, cancelSmsButton)
-        addCard(addContactConfirmationText, confirmAddContactButton, cancelAddContactButton)
-        addCard(directContactCreationConfirmationText, confirmDirectContactCreationButton, cancelDirectContactCreationButton)
-        addCard(accessibilityConfirmationText, confirmAccessibilityButton, cancelAccessibilityButton)
-        addCard(reminderConfirmationText, confirmReminderButton, cancelReminderButton)
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surfaceColor, 8f)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(text)
+            addView(primary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
+            addView(secondary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        wrapper.addView(card)
+        text.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            wrapper.visibility = if (text.visibility == View.VISIBLE) View.VISIBLE else View.GONE
+        }
+        addView(wrapper, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
     val rootView = ScrollView(context).apply {
         isFillViewport = true
-        setBackgroundColor(this@AuraScreen.backgroundColor)
-
-        addView(
-            contentView,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        )
+        setBackgroundColor(backgroundColor)
+        addView(contentView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
     }
 
     fun showStatus(message: String) {
@@ -533,18 +335,18 @@ class AuraScreen(
         when (state) {
             VoiceInputState.LISTENING -> {
                 tapToTalkButton.isEnabled = false
-                tapToTalkButton.text = "Listening..."
-                tapToTalkButton.background = createRoundedDrawable(Color.rgb(255, 87, 87), 12f)
+                tapToTalkButton.text = "Listening"
+                tapToTalkButton.background = oval(Color.rgb(255, 87, 87))
             }
             VoiceInputState.SPEAKING -> {
                 tapToTalkButton.isEnabled = false
-                tapToTalkButton.text = "Speaking..."
-                tapToTalkButton.background = createRoundedDrawable(Color.rgb(108, 77, 255), 12f)
+                tapToTalkButton.text = "Speaking"
+                tapToTalkButton.background = oval(primaryColor)
             }
             VoiceInputState.IDLE -> {
                 tapToTalkButton.isEnabled = true
-                tapToTalkButton.text = "Tap to Talk"
-                tapToTalkButton.background = createRoundedDrawable(primaryColor, 12f)
+                tapToTalkButton.text = "Tap\nto Talk"
+                tapToTalkButton.background = oval(primaryColor)
             }
         }
     }
@@ -552,34 +354,21 @@ class AuraScreen(
     fun showAppChoices(apps: List<LaunchableApp>) {
         hideContactChoices()
         appChoiceContainer.removeAllViews()
-
         apps.forEach { app ->
-            val button = Button(context).apply {
+            appChoiceContainer.addView(Button(context).apply {
                 text = app.label
                 styleSecondaryButton(this)
                 setOnClickListener {
                     hideAppChoices()
                     onAppSelected(app)
                 }
-            }
-
-            appChoiceContainer.addView(
-                button,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = dp(8)
-                }
-            )
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
         }
-
         appChoiceTitle.visibility = View.VISIBLE
         appChoiceContainer.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, appChoiceTitle.top)
-        }
+        rootView.post { rootView.smoothScrollTo(0, appChoiceTitle.top) }
     }
 
     fun hideAppChoices() {
@@ -591,34 +380,21 @@ class AuraScreen(
     fun showContactChoices(matches: List<ContactMatch>) {
         hideAppChoices()
         contactChoiceContainer.removeAllViews()
-
         matches.forEach { match ->
-            val button = Button(context).apply {
+            contactChoiceContainer.addView(Button(context).apply {
                 text = "${match.displayName}\n${match.phoneNumber}"
                 styleSecondaryButton(this)
                 setOnClickListener {
                     hideContactChoices()
                     onContactSelected(match)
                 }
-            }
-
-            contactChoiceContainer.addView(
-                button,
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    topMargin = dp(8)
-                }
-            )
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
         }
-
         contactChoiceTitle.visibility = View.VISIBLE
         contactChoiceContainer.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, contactChoiceTitle.top)
-        }
+        rootView.post { rootView.smoothScrollTo(0, contactChoiceTitle.top) }
     }
 
     fun hideContactChoices() {
@@ -627,187 +403,42 @@ class AuraScreen(
         contactChoiceContainer.removeAllViews()
     }
 
-    fun showUsageAccessConfirmation(message: String) {
-        usageAccessConfirmationText.text = message
-        usageAccessConfirmationText.visibility = View.VISIBLE
-        confirmUsageAccessButton.visibility = View.VISIBLE
-        cancelUsageAccessButton.visibility = View.VISIBLE
+    fun showUsageAccessConfirmation(message: String) = showConfirmation(message, usageAccessConfirmationText, confirmUsageAccessButton, cancelUsageAccessButton)
+    fun hideUsageAccessConfirmation() = hideConfirmation(usageAccessConfirmationText, confirmUsageAccessButton, cancelUsageAccessButton)
+    fun showAlarmConfirmation(message: String) = showConfirmation(message, alarmConfirmationText, confirmAlarmButton, cancelAlarmButton)
+    fun hideAlarmConfirmation() = hideConfirmation(alarmConfirmationText, confirmAlarmButton, cancelAlarmButton)
+    fun showCallConfirmation(message: String) = showConfirmation(message, callConfirmationText, confirmCallButton, cancelCallButton)
+    fun hideCallConfirmation() = hideConfirmation(callConfirmationText, confirmCallButton, cancelCallButton)
+    fun showAppManagementConfirmation(message: String) = showConfirmation(message, appManagementConfirmationText, confirmAppManagementButton, cancelAppManagementButton)
+    fun hideAppManagementConfirmation() = hideConfirmation(appManagementConfirmationText, confirmAppManagementButton, cancelAppManagementButton)
+    fun showMessageConfirmation(message: String) = showConfirmation(message, messageConfirmationText, confirmMessageButton, cancelMessageButton)
+    fun hideMessageConfirmation() = hideConfirmation(messageConfirmationText, confirmMessageButton, cancelMessageButton)
+    fun showSmsConfirmation(message: String) = showConfirmation(message, smsConfirmationText, confirmSmsButton, cancelSmsButton)
+    fun hideSmsConfirmation() = hideConfirmation(smsConfirmationText, confirmSmsButton, cancelSmsButton)
+    fun showAddContactConfirmation(message: String) = showConfirmation(message, addContactConfirmationText, confirmAddContactButton, cancelAddContactButton)
+    fun hideAddContactConfirmation() = hideConfirmation(addContactConfirmationText, confirmAddContactButton, cancelAddContactButton)
+    fun showDirectContactCreationConfirmation(message: String) = showConfirmation(message, directContactCreationConfirmationText, confirmDirectContactCreationButton, cancelDirectContactCreationButton)
+    fun hideDirectContactCreationConfirmation() = hideConfirmation(directContactCreationConfirmationText, confirmDirectContactCreationButton, cancelDirectContactCreationButton)
+    fun showAccessibilityConfirmation(message: String) = showConfirmation(message, accessibilityConfirmationText, confirmAccessibilityButton, cancelAccessibilityButton)
+    fun hideAccessibilityConfirmation() = hideConfirmation(accessibilityConfirmationText, confirmAccessibilityButton, cancelAccessibilityButton)
+    fun showReminderConfirmation(message: String) = showConfirmation(message, reminderConfirmationText, confirmReminderButton, cancelReminderButton)
+    fun hideReminderConfirmation() = hideConfirmation(reminderConfirmationText, confirmReminderButton, cancelReminderButton)
 
-        rootView.post {
-            rootView.smoothScrollTo(0, usageAccessConfirmationText.top)
-        }
+    private fun showConfirmation(message: String, text: TextView, primary: Button, secondary: Button) {
+        text.text = message
+        text.visibility = View.VISIBLE
+        primary.visibility = View.VISIBLE
+        secondary.visibility = View.VISIBLE
+        rootView.post { rootView.smoothScrollTo(0, text.top) }
     }
 
-    fun hideUsageAccessConfirmation() {
-        usageAccessConfirmationText.visibility = View.GONE
-        confirmUsageAccessButton.visibility = View.GONE
-        cancelUsageAccessButton.visibility = View.GONE
-    }
-
-    fun showAlarmConfirmation(message: String) {
-        alarmConfirmationText.text = message
-        alarmConfirmationText.visibility = View.VISIBLE
-        confirmAlarmButton.visibility = View.VISIBLE
-        cancelAlarmButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, alarmConfirmationText.top)
-        }
-    }
-
-    fun hideAlarmConfirmation() {
-        alarmConfirmationText.visibility = View.GONE
-        confirmAlarmButton.visibility = View.GONE
-        cancelAlarmButton.visibility = View.GONE
-    }
-
-    fun showCallConfirmation(message: String) {
-        callConfirmationText.text = message
-        callConfirmationText.visibility = View.VISIBLE
-        confirmCallButton.visibility = View.VISIBLE
-        cancelCallButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, callConfirmationText.top)
-        }
-    }
-
-    fun hideCallConfirmation() {
-        callConfirmationText.visibility = View.GONE
-        confirmCallButton.visibility = View.GONE
-        cancelCallButton.visibility = View.GONE
-    }
-
-    fun showAppManagementConfirmation(message: String) {
-        appManagementConfirmationText.text = message
-        appManagementConfirmationText.visibility = View.VISIBLE
-        confirmAppManagementButton.visibility = View.VISIBLE
-        cancelAppManagementButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(
-                0,
-                appManagementConfirmationText.top
-            )
-        }
-    }
-
-    fun hideAppManagementConfirmation() {
-        appManagementConfirmationText.visibility = View.GONE
-        confirmAppManagementButton.visibility = View.GONE
-        cancelAppManagementButton.visibility = View.GONE
-    }
-
-    fun showMessageConfirmation(message: String) {
-        messageConfirmationText.text = message
-        messageConfirmationText.visibility = View.VISIBLE
-        confirmMessageButton.visibility = View.VISIBLE
-        cancelMessageButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, messageConfirmationText.top)
-        }
-    }
-
-    fun hideMessageConfirmation() {
-        messageConfirmationText.visibility = View.GONE
-        confirmMessageButton.visibility = View.GONE
-        cancelMessageButton.visibility = View.GONE
-    }
-
-    fun showSmsConfirmation(message: String) {
-        smsConfirmationText.text = message
-        smsConfirmationText.visibility = View.VISIBLE
-        confirmSmsButton.visibility = View.VISIBLE
-        cancelSmsButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, smsConfirmationText.top)
-        }
-    }
-
-    fun hideSmsConfirmation() {
-        smsConfirmationText.visibility = View.GONE
-        confirmSmsButton.visibility = View.GONE
-        cancelSmsButton.visibility = View.GONE
-    }
-
-    fun showAddContactConfirmation(message: String) {
-        addContactConfirmationText.text = message
-        addContactConfirmationText.visibility = View.VISIBLE
-        confirmAddContactButton.visibility = View.VISIBLE
-        cancelAddContactButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(
-                0,
-                addContactConfirmationText.top
-            )
-        }
-    }
-
-    fun hideAddContactConfirmation() {
-        addContactConfirmationText.visibility = View.GONE
-        confirmAddContactButton.visibility = View.GONE
-        cancelAddContactButton.visibility = View.GONE
-    }
-
-    fun showDirectContactCreationConfirmation(message: String) {
-        directContactCreationConfirmationText.text = message
-        directContactCreationConfirmationText.visibility = View.VISIBLE
-        confirmDirectContactCreationButton.visibility = View.VISIBLE
-        cancelDirectContactCreationButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, directContactCreationConfirmationText.top)
-        }
-    }
-
-    fun hideDirectContactCreationConfirmation() {
-        directContactCreationConfirmationText.visibility = View.GONE
-        confirmDirectContactCreationButton.visibility = View.GONE
-        cancelDirectContactCreationButton.visibility = View.GONE
-    }
-
-    fun showAccessibilityConfirmation(message: String) {
-        accessibilityConfirmationText.text = message
-        accessibilityConfirmationText.visibility = View.VISIBLE
-        confirmAccessibilityButton.visibility = View.VISIBLE
-        cancelAccessibilityButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, accessibilityConfirmationText.top)
-        }
-    }
-
-    fun hideAccessibilityConfirmation() {
-        accessibilityConfirmationText.visibility = View.GONE
-        confirmAccessibilityButton.visibility = View.GONE
-        cancelAccessibilityButton.visibility = View.GONE
-    }
-
-    fun showReminderConfirmation(message: String) {
-        reminderConfirmationText.text = message
-        reminderConfirmationText.visibility = View.VISIBLE
-        confirmReminderButton.visibility = View.VISIBLE
-        cancelReminderButton.visibility = View.VISIBLE
-
-        rootView.post {
-            rootView.smoothScrollTo(0, reminderConfirmationText.top)
-        }
-    }
-
-    fun hideReminderConfirmation() {
-        reminderConfirmationText.visibility = View.GONE
-        confirmReminderButton.visibility = View.GONE
-        cancelReminderButton.visibility = View.GONE
+    private fun hideConfirmation(text: TextView, primary: Button, secondary: Button) {
+        text.visibility = View.GONE
+        primary.visibility = View.GONE
+        secondary.visibility = View.GONE
     }
 
     fun updateVoiceButton(isMuted: Boolean) {
-        voiceButton.text = if (isMuted) {
-            "Unmute Voice"
-        } else {
-            "Mute Voice"
-        }
+        // Voice response preference lives in Settings; this method is kept for existing lifecycle wiring.
     }
 }

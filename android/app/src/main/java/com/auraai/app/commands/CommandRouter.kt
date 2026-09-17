@@ -15,6 +15,8 @@ class CommandRouter {
         }
 
         return when {
+            command == "read" -> AuraCommand.ReadScreen(ScreenReadMode.FULL)
+
             isReadScreenCommand(command) -> AuraCommand.ReadScreen(parseScreenReadMode(command))
 
             isStopReadingCommand(command) -> AuraCommand.StopReading
@@ -30,6 +32,8 @@ class CommandRouter {
             isFocusModeOffCommand(command) -> AuraCommand.DisableFocusMode
 
             parseFocusModeWindowCommand(command) != null -> parseFocusModeWindowCommand(command) ?: AuraCommand.Unsupported
+
+            isIncompleteScreenTimeCommand(command) -> AuraCommand.AskScreenTimeApp
 
             command.startsWith("remind me if i use ") || command.contains("spend more than") || command.startsWith("limit my ") -> {
                 parseUsageLimitCommand(command) ?: AuraCommand.Unsupported
@@ -61,6 +65,10 @@ class CommandRouter {
 
             isCloseAuraCommand(command) -> {
                 AuraCommand.CloseAura
+            }
+
+            isContactCreationStarter(command) -> {
+                parseIncompleteContactCommand(command) ?: AuraCommand.AskContactName
             }
 
             startsWithAny(command, "create contact ", "create contacts ", "create a contact ", "create new contact ", "new contact ", "new contacts ") -> {
@@ -139,7 +147,11 @@ class CommandRouter {
                 parseDialCommand(command)
             }
 
-                        startsWithAny(
+            isIncompleteMessageCommand(command) -> {
+                parseIncompleteMessageCommand(command)
+            }
+
+            startsWithAny(
                 command,
                 "text ",
                 "text my ",
@@ -245,11 +257,19 @@ class CommandRouter {
             if (request != null) {
                 AuraCommand.CreateReminder(request)
             } else {
-                AuraCommand.Unsupported
+                val title = reminderTitle(command)
+                if (title.isBlank()) AuraCommand.Unsupported else AuraCommand.AskReminderTime(title)
             }
         } catch (e: Exception) {
             AuraCommand.Unsupported
         }
+    }
+
+    private fun reminderTitle(command: String): String {
+        return command
+            .replaceFirst(Regex("^(remind me to|create reminder to|create a reminder to|set reminder to|set a reminder to)\\s+"), "")
+            .replace(Regex("\\s+(at|by|on|today|tomorrow)\\s*$"), "")
+            .trim()
     }
 
     private fun normalizeInput(input: String): String {
@@ -413,6 +433,21 @@ class CommandRouter {
             displayName = displayName,
             phoneNumber = phoneNumber
         )
+    }
+
+    private fun isContactCreationStarter(command: String): Boolean {
+        return command in setOf("add contact", "add a contact", "create contact", "create a contact", "new contact", "save contact") ||
+            Regex("^(add|create|save|new)\\s+(?:a\\s+|new\\s+)?contacts?\\s+[^+\\d]+$").matches(command)
+    }
+
+    private fun parseIncompleteContactCommand(command: String): AuraCommand? {
+        val content = command
+            .replaceFirst(Regex("^(add|create|save|new)\\s+(?:a\\s+|new\\s+)?contacts?\\s*"), "")
+            .trim()
+
+        if (content.isBlank()) return AuraCommand.AskContactName
+        val maybeNumber = normalizePhoneNumber(content)
+        return if (maybeNumber == null) AuraCommand.AskContactPhone(content) else null
     }
 
     private fun parseDirectContactCommand(command: String): AuraCommand {
@@ -645,6 +680,33 @@ class CommandRouter {
         }
     }
 
+    private fun isIncompleteMessageCommand(command: String): Boolean {
+        return command in setOf(
+            "text",
+            "message",
+            "sms",
+            "send message",
+            "send a message",
+            "send message to",
+            "send a message to",
+            "send text to",
+            "send a text to"
+        ) || Regex("^(text|message|sms)\\s+(?:my\\s+)?\\S+$").matches(command)
+    }
+
+    private fun parseIncompleteMessageCommand(command: String): AuraCommand {
+        val recipient = command
+            .replaceFirst(Regex("^(text|message|sms)\\s+(?:my\\s+)?"), "")
+            .replaceFirst(Regex("^send\\s+(?:an?\\s+)?(?:sms|text|message)\\s*(?:to\\s*)?"), "")
+            .trim()
+
+        return if (recipient.isBlank()) {
+            AuraCommand.AskMessageRecipient
+        } else {
+            AuraCommand.AskMessageBody(recipient)
+        }
+    }
+
     private fun normalizePhoneNumber(rawNumber: String): String? {
         val trimmed = rawNumber.trim()
 
@@ -742,6 +804,15 @@ class CommandRouter {
 
     private fun isContinueReadingCommand(command: String): Boolean {
         return command in setOf("read more", "continue", "continue reading")
+    }
+
+    private fun isIncompleteScreenTimeCommand(command: String): Boolean {
+        return command in setOf(
+            "how long did i use",
+            "how much time did i spend on",
+            "screen time for",
+            "show my screen time for"
+        )
     }
 
     private fun parseScreenReadMode(command: String): ScreenReadMode {

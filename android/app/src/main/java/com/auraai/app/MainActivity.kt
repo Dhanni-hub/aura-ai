@@ -45,6 +45,8 @@ import com.auraai.app.tools.messages.SmsTool
 import com.auraai.app.tools.reminders.ReminderTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
+import com.auraai.app.settings.AuraPreferences
+import com.auraai.app.settings.SettingsActivity
 import com.auraai.app.ui.AuraScreen
 import com.auraai.app.ui.VoiceInputState
 import com.auraai.app.service.AuraOverlayService
@@ -102,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private var isHotwordEnabled = true
     private var isHotwordTriggered = false
     private var pendingScreenReadRemainder: String? = null
+    private val settingsPrefs by lazy { AuraPreferences.prefs(this) }
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -221,10 +224,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-                auraScreen = AuraScreen(
+        auraScreen = AuraScreen(
             context = this,
-            onTurnOnFlashlight = { requestFlashlightChange(true) },
-            onTurnOffFlashlight = { requestFlashlightChange(false) },
             onRunTypedCommand = { input -> handleTypedCommand(input) },
             onConfirmAlarm = { confirmPendingAlarm() },
             onCancelAlarm = { cancelPendingAlarm() },
@@ -246,10 +247,8 @@ class MainActivity : AppCompatActivity() {
             onCancelUsageAccess = { cancelPendingUsageAccess() },
             onConfirmAccessibility = { openAccessibilitySettings() },
             onCancelAccessibility = { cancelPendingAccessibility() },
-            onToggleVoice = { toggleVoice() },
             onStartVoiceInput = { requestVoiceInput() },
-            onToggleOverlay = { enabled -> toggleOverlay(enabled) },
-            onToggleHotword = { enabled -> toggleHotword(enabled) },
+            onOpenSettings = { openAuraSettings() },
             onAppSelected = { app -> handleSelectedApp(app) },
             onContactSelected = { match -> handleSelectedContact(match) }
         )
@@ -340,6 +339,7 @@ class MainActivity : AppCompatActivity() {
         )
 
         setContentView(auraScreen.rootView)
+        applySettingsPreferences()
         renderState(AssistantUiState.Idle)
         checkUsageLimits()
         handleIntent(intent)
@@ -361,8 +361,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openAuraSettings() {
+        startActivity(Intent(this, SettingsActivity::class.java))
+    }
+
+    private fun applySettingsPreferences() {
+        isHotwordEnabled = settingsPrefs.getBoolean(AuraPreferences.KEY_HOTWORD_ENABLED, true)
+        speechTool.setMuted(settingsPrefs.getBoolean(AuraPreferences.KEY_SPEECH_MUTED, false))
+
+        if (settingsPrefs.getBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, false) && Settings.canDrawOverlays(this)) {
+            val intent = Intent(this, AuraOverlayService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        }
+    }
+
     override fun onResume() {
         super.onResume()
+        applySettingsPreferences()
         if (isHotwordEnabled) {
             voiceInputTool.startHotwordListening()
         }
@@ -458,6 +477,26 @@ class MainActivity : AppCompatActivity() {
                 handleGuidedMessageBody(transcript)
                 return
             }
+            is VoiceDialogueState.AwaitingSmsBodyForRecipient -> {
+                handleSmsBodyForRecipient(transcript, state.recipient)
+                return
+            }
+            is VoiceDialogueState.AwaitingContactNameForCreation -> {
+                handleContactNameForCreation(transcript)
+                return
+            }
+            is VoiceDialogueState.AwaitingContactPhoneForCreation -> {
+                handleContactPhoneForCreation(transcript, state.displayName)
+                return
+            }
+            is VoiceDialogueState.AwaitingReminderTime -> {
+                handleReminderTimeResponse(transcript, state.title)
+                return
+            }
+            is VoiceDialogueState.AwaitingScreenTimeApp -> {
+                handleScreenTimeAppResponse(transcript)
+                return
+            }
             else -> Unit
         }
 
@@ -546,6 +585,155 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun askForSmsBody(recipient: String) {
+        val prompt = "What should I send to $recipient?"
+        voiceDialogueState = VoiceDialogueState.AwaitingSmsBodyForRecipient(prompt, recipient)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleSmsBodyForRecipient(transcript: String, recipient: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val message = transcript.trim()
+        if (message.isBlank()) {
+            repeatDialoguePrompt("Please say the message you want to send.")
+            return
+        }
+
+        val phoneNumber = normalizePhoneNumber(recipient)
+        if (phoneNumber != null) {
+            requestSmsConfirmation(phoneNumber, null, message)
+        } else {
+            requestSmsContactLookup(recipient, message)
+        }
+    }
+
+    private fun askForContactName() {
+        val prompt = "What is the contact's name?"
+        voiceDialogueState = VoiceDialogueState.AwaitingContactNameForCreation(prompt)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleContactNameForCreation(transcript: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val name = transcript.trim()
+        if (name.isBlank()) {
+            repeatDialoguePrompt("Please say the contact's name.")
+            return
+        }
+
+        askForContactPhone(name)
+    }
+
+    private fun askForContactPhone(displayName: String) {
+        val prompt = "What phone number should I save for $displayName?"
+        voiceDialogueState = VoiceDialogueState.AwaitingContactPhoneForCreation(prompt, displayName)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleContactPhoneForCreation(transcript: String, displayName: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val phoneNumber = normalizePhoneNumber(transcript)
+        if (phoneNumber == null) {
+            repeatDialoguePrompt("Please say a phone number with 7 to 15 digits.")
+            return
+        }
+
+        requestDirectContactCreationConfirmation(displayName, phoneNumber)
+    }
+
+    private fun askForReminderTime(title: String) {
+        val prompt = "When should I remind you to $title?"
+        voiceDialogueState = VoiceDialogueState.AwaitingReminderTime(prompt, title)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleReminderTimeResponse(transcript: String, title: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val timeText = transcript.trim()
+        if (timeText.isBlank()) {
+            repeatDialoguePrompt("Please say when I should remind you.")
+            return
+        }
+
+        when (val command = commandRouter.route("remind me to $title at $timeText")) {
+            is AuraCommand.CreateReminder -> requestReminderConfirmation(command.request)
+            else -> repeatDialoguePrompt("I could not understand that reminder time. Try saying something like today at 5 PM or tomorrow at 9 AM.")
+        }
+    }
+
+    private fun askForScreenTimeApp() {
+        val prompt = "Which app should I check screen time for?"
+        voiceDialogueState = VoiceDialogueState.AwaitingScreenTimeApp(prompt)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleScreenTimeAppResponse(transcript: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val appName = transcript.trim()
+        if (appName.isBlank()) {
+            repeatDialoguePrompt("Please say the app name.")
+            return
+        }
+
+        clearVoiceDialogue()
+        handleScreenTimeQuery(AuraCommand.ScreenTimeQuery(appName, isWeekly = false))
+    }
+
     private fun handleVoiceChoice(choiceIndex: Int) {
         when (val state = voiceDialogueState) {
             is VoiceDialogueState.AwaitingContactChoice -> {
@@ -620,6 +808,11 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingAccessibilityConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageRecipient -> state.prompt
         is VoiceDialogueState.AwaitingMessageBody -> state.prompt
+        is VoiceDialogueState.AwaitingSmsBodyForRecipient -> state.prompt
+        is VoiceDialogueState.AwaitingContactNameForCreation -> state.prompt
+        is VoiceDialogueState.AwaitingContactPhoneForCreation -> state.prompt
+        is VoiceDialogueState.AwaitingReminderTime -> state.prompt
+        is VoiceDialogueState.AwaitingScreenTimeApp -> state.prompt
         VoiceDialogueState.None -> "There is nothing to repeat."
     }
 
@@ -654,10 +847,15 @@ class MainActivity : AppCompatActivity() {
                 renderState(AssistantUiState.Success("App selection cancelled."))
             }
             is VoiceDialogueState.AwaitingMessageRecipient,
-            is VoiceDialogueState.AwaitingMessageBody -> {
+            is VoiceDialogueState.AwaitingMessageBody,
+            is VoiceDialogueState.AwaitingSmsBodyForRecipient,
+            is VoiceDialogueState.AwaitingContactNameForCreation,
+            is VoiceDialogueState.AwaitingContactPhoneForCreation,
+            is VoiceDialogueState.AwaitingReminderTime,
+            is VoiceDialogueState.AwaitingScreenTimeApp -> {
                 clearPendingMessage()
                 clearVoiceDialogue()
-                renderState(AssistantUiState.Success("Message composition cancelled."))
+                renderState(AssistantUiState.Success("Cancelled."))
             }
             VoiceDialogueState.None -> renderState(AssistantUiState.Idle)
         }
@@ -797,6 +995,30 @@ class MainActivity : AppCompatActivity() {
                 is AuraCommand.CreateReminder -> {
                     auraScreen.clearCommandInput()
                     requestReminderConfirmation(command.request)
+                }
+                is AuraCommand.AskReminderTime -> {
+                    auraScreen.clearCommandInput()
+                    askForReminderTime(command.title)
+                }
+                AuraCommand.AskMessageRecipient -> {
+                    auraScreen.clearCommandInput()
+                    startGuidedMessage()
+                }
+                is AuraCommand.AskMessageBody -> {
+                    auraScreen.clearCommandInput()
+                    askForSmsBody(command.recipient)
+                }
+                AuraCommand.AskContactName -> {
+                    auraScreen.clearCommandInput()
+                    askForContactName()
+                }
+                is AuraCommand.AskContactPhone -> {
+                    auraScreen.clearCommandInput()
+                    askForContactPhone(command.displayName)
+                }
+                AuraCommand.AskScreenTimeApp -> {
+                    auraScreen.clearCommandInput()
+                    askForScreenTimeApp()
                 }
                 is AuraCommand.ScreenTimeQuery -> {
                     auraScreen.clearCommandInput()
@@ -1947,6 +2169,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleReadScreenCommand(mode: ScreenReadMode) {
+        val readMode = if (mode == ScreenReadMode.FULL) {
+            AuraPreferences.getDefaultScreenReadMode(this)
+        } else {
+            mode
+        }
+
         if (!AuraAccessibilityService.isEnabled()) {
             val prompt = "I need Accessibility permission to read your screen. Open Accessibility settings? Say yes or no."
             voiceDialogueState = VoiceDialogueState.AwaitingAccessibilityConfirmation(prompt)
@@ -1960,8 +2188,8 @@ class MainActivity : AppCompatActivity() {
         
         Thread {
             // Using accessibility service directly to avoid MediaProjection dialogs
-            val content = AuraAccessibilityService.get()?.getScreenContent(mode) ?: "I cannot access your screen content right now."
-            val summary = summarizeContent(content, mode)
+            val content = AuraAccessibilityService.get()?.getScreenContent(readMode) ?: "I cannot access your screen content right now."
+            val summary = summarizeContent(content, readMode)
             
             runOnUiThread {
                 speechTool.speak(summary)

@@ -90,6 +90,24 @@ sealed interface AuraCommand {
         val thresholdMinutes: Int
     ) : AuraCommand
 
+    data class AskReminderTime(
+        val title: String
+    ) : AuraCommand
+
+    data object AskMessageRecipient : AuraCommand
+
+    data class AskMessageBody(
+        val recipient: String
+    ) : AuraCommand
+
+    data object AskContactName : AuraCommand
+
+    data class AskContactPhone(
+        val displayName: String
+    ) : AuraCommand
+
+    data object AskScreenTimeApp : AuraCommand
+
     data class ReadScreen(
         val mode: ScreenReadMode
     ) : AuraCommand

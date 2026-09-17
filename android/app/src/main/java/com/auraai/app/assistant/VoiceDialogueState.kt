@@ -56,6 +56,29 @@ sealed interface VoiceDialogueState {
         val recipientName: String
     ) : VoiceDialogueState
 
+    data class AwaitingSmsBodyForRecipient(
+        val prompt: String,
+        val recipient: String
+    ) : VoiceDialogueState
+
+    data class AwaitingContactNameForCreation(
+        val prompt: String
+    ) : VoiceDialogueState
+
+    data class AwaitingContactPhoneForCreation(
+        val prompt: String,
+        val displayName: String
+    ) : VoiceDialogueState
+
+    data class AwaitingReminderTime(
+        val prompt: String,
+        val title: String
+    ) : VoiceDialogueState
+
+    data class AwaitingScreenTimeApp(
+        val prompt: String
+    ) : VoiceDialogueState
+
         data class AwaitingReminderConfirmation(
         val prompt: String
     ) : VoiceDialogueState
