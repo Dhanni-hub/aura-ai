@@ -351,6 +351,10 @@ class AuraScreen(
         }
     }
 
+    fun setTapToTalkVisible(visible: Boolean) {
+        tapToTalkButton.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
     fun showAppChoices(apps: List<LaunchableApp>) {
         hideContactChoices()
         appChoiceContainer.removeAllViews()

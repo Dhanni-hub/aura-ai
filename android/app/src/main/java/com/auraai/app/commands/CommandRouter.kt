@@ -17,6 +17,28 @@ class CommandRouter {
         return when {
             command == "read" -> AuraCommand.ReadScreen(ScreenReadMode.FULL)
 
+            isCurrentTimeCommand(command) -> AuraCommand.CurrentTime
+
+            isCurrentDateCommand(command) -> AuraCommand.CurrentDate
+
+            isNoteAddCommand(command) -> parseAddNoteCommand(command)
+
+            command in setOf("show my notes", "show notes", "read my notes", "list my notes") -> AuraCommand.ShowNotes
+
+            command in setOf("clear my notes", "clear notes", "delete my notes") -> AuraCommand.ClearNotes
+
+            command in setOf("start stopwatch", "start a stopwatch") -> AuraCommand.StartStopwatch
+
+            command in setOf("stop stopwatch", "stop the stopwatch") -> AuraCommand.StopStopwatch
+
+            command in setOf("reset stopwatch", "reset the stopwatch") -> AuraCommand.ResetStopwatch
+
+            command in setOf("how much time", "how much time elapsed", "stopwatch time") -> AuraCommand.StopwatchElapsed
+
+            isTimerCommand(command) -> parseTimerCommand(command)
+
+            command in setOf("set a timer", "set timer", "start a timer", "start timer") -> AuraCommand.AskTimerDuration
+
             isReadScreenCommand(command) -> AuraCommand.ReadScreen(parseScreenReadMode(command))
 
             isStopReadingCommand(command) -> AuraCommand.StopReading
@@ -55,6 +77,8 @@ class CommandRouter {
                 parseSettingsCommand(command)
             }
 
+            command in setOf("open", "launch", "start", "run") -> AuraCommand.AskAppName
+
             startsWithAny(command, "go to ") -> {
                 AuraCommand.OpenUrl(normalizeUrl(command.removePrefix("go to ").trim()))
             }
@@ -92,6 +116,10 @@ class CommandRouter {
                 "set a reminder to "
             ) -> {
                 parseReminderCommand(command)
+            }
+
+            startsWithAny(command, "remind me ") -> {
+                AuraCommand.Clarify("What should I remind you about, and at what time?")
             }
 
             startsWithAny(
@@ -228,6 +256,60 @@ class CommandRouter {
         return AuraCommand.TopAppsQuery(command.contains("week"))
     }
 
+    private fun isCurrentTimeCommand(command: String): Boolean {
+        return command in setOf("what time is it", "what's the time", "whats the time", "tell me the time")
+    }
+
+    private fun isCurrentDateCommand(command: String): Boolean {
+        return command in setOf(
+            "what's today's date",
+            "whats todays date",
+            "what is today's date",
+            "what is todays date",
+            "what day is it",
+            "what's the date",
+            "whats the date"
+        )
+    }
+
+    private fun isNoteAddCommand(command: String): Boolean {
+        return command.startsWith("note ") ||
+            command.startsWith("note:") ||
+            command.startsWith("add note ") ||
+            command.startsWith("add note:")
+    }
+
+    private fun parseAddNoteCommand(command: String): AuraCommand {
+        val note = command
+            .replaceFirst(Regex("^add\\s+note\\s*:?\\s*"), "")
+            .replaceFirst(Regex("^note\\s*:?\\s*"), "")
+            .trim()
+        return if (note.isBlank()) {
+            AuraCommand.Clarify("What should I write in the note?")
+        } else {
+            AuraCommand.AddNote(note)
+        }
+    }
+
+    private fun isTimerCommand(command: String): Boolean {
+        return Regex("^(set|start)\\s+(?:a\\s+)?\\d+\\s*(second|seconds|minute|minutes|hour|hours)\\s+timer$").matches(command) ||
+            Regex("^(set|start)\\s+(?:a\\s+)?timer\\s+for\\s+\\d+\\s*(second|seconds|minute|minutes|hour|hours)$").matches(command) ||
+            Regex("^(set|start)\\s+(?:a\\s+)?timer\\s+\\d+\\s*(second|seconds|minute|minutes|hour|hours)$").matches(command)
+    }
+
+    private fun parseTimerCommand(command: String): AuraCommand {
+        val match = Regex("\\b(\\d+)\\s*(second|seconds|minute|minutes|hour|hours)\\b").find(command)
+            ?: return AuraCommand.AskTimerDuration
+        val value = match.groupValues[1].toIntOrNull() ?: return AuraCommand.AskTimerDuration
+        val unit = match.groupValues[2]
+        val minutes = when {
+            unit.startsWith("hour") -> value * 60
+            unit.startsWith("second") -> if (value <= 0) 0 else 1
+            else -> value
+        }
+        return if (minutes <= 0) AuraCommand.AskTimerDuration else AuraCommand.StartTimer(minutes)
+    }
+
     private fun parseAppLaunchCountCommand(command: String): AuraCommand {
         val appName = command
             .replaceFirst(Regex("^(how many times did i open|how often did i open)\\s+"), "")
@@ -268,6 +350,7 @@ class CommandRouter {
     private fun reminderTitle(command: String): String {
         return command
             .replaceFirst(Regex("^(remind me to|create reminder to|create a reminder to|set reminder to|set a reminder to)\\s+"), "")
+            .replace(Regex("\\s+at\\s+\\d{1,2}$"), "")
             .replace(Regex("\\s+(at|by|on|today|tomorrow)\\s*$"), "")
             .trim()
     }
@@ -308,7 +391,7 @@ class CommandRouter {
         if (!command.startsWith("open ")) return false
         val target = command.removePrefix("open ").trim()
         return target.startsWith("http://") || target.startsWith("https://") ||
-            target.contains(".") || target in setOf("google", "youtube", "wikipedia")
+            target.contains(".")
     }
 
     private fun parseSettingsCommand(command: String): AuraCommand {

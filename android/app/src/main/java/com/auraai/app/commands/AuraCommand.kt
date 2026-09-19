@@ -108,6 +108,38 @@ sealed interface AuraCommand {
 
     data object AskScreenTimeApp : AuraCommand
 
+    data object AskAppName : AuraCommand
+
+    data object AskTimerDuration : AuraCommand
+
+    data class StartTimer(
+        val durationMinutes: Int
+    ) : AuraCommand
+
+    data object StartStopwatch : AuraCommand
+
+    data object StopStopwatch : AuraCommand
+
+    data object ResetStopwatch : AuraCommand
+
+    data object StopwatchElapsed : AuraCommand
+
+    data class AddNote(
+        val text: String
+    ) : AuraCommand
+
+    data object ShowNotes : AuraCommand
+
+    data object ClearNotes : AuraCommand
+
+    data object CurrentTime : AuraCommand
+
+    data object CurrentDate : AuraCommand
+
+    data class Clarify(
+        val message: String
+    ) : AuraCommand
+
     data class ReadScreen(
         val mode: ScreenReadMode
     ) : AuraCommand

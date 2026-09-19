@@ -19,6 +19,8 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.RadioButton
+import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.Switch
@@ -75,6 +77,8 @@ class SettingsActivity : AppCompatActivity() {
 
         content.addView(header())
 
+        content.addView(voiceActivationModeRow())
+
         overlaySwitch = switchRow(
             title = "Show floating Aura control",
             subtitle = "Show the tap-to-talk control over other apps.",
@@ -86,9 +90,13 @@ class SettingsActivity : AppCompatActivity() {
         hotwordSwitch = switchRow(
             title = "Enable hotword detection",
             subtitle = "Listen for Hey Aura while Aura is active.",
-            checked = prefs.getBoolean(AuraPreferences.KEY_HOTWORD_ENABLED, true),
+            checked = AuraPreferences.isHotwordEnabled(this),
             onChanged = { enabled ->
-                prefs.edit().putBoolean(AuraPreferences.KEY_HOTWORD_ENABLED, enabled).apply()
+                if (enabled) {
+                    AuraPreferences.setVoiceActivationMode(this, VoiceActivationMode.HOTWORD)
+                } else {
+                    AuraPreferences.setVoiceActivationMode(this, VoiceActivationMode.TAP_TO_TALK)
+                }
             }
         )
         content.addView(hotwordSwitch.settingRow())
@@ -161,6 +169,48 @@ class SettingsActivity : AppCompatActivity() {
                 setOnClickListener { finish() }
             }
             addView(done, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun voiceActivationModeRow(): View {
+        val currentMode = AuraPreferences.getVoiceActivationMode(this)
+        val tapId = View.generateViewId()
+        val hotwordId = View.generateViewId()
+
+        return card().apply {
+            addView(titleText("Voice activation mode"))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Choose one microphone entry point. Aura will not run both at once."
+                textSize = 13f
+                setTextColor(Color.DKGRAY)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+
+            addView(RadioGroup(this@SettingsActivity).apply {
+                orientation = RadioGroup.VERTICAL
+                addView(RadioButton(this@SettingsActivity).apply {
+                    id = tapId
+                    text = "Tap to Talk"
+                    textSize = 15f
+                    setTextColor(textColor)
+                })
+                addView(RadioButton(this@SettingsActivity).apply {
+                    id = hotwordId
+                    text = "Voice activation (hotword)"
+                    textSize = 15f
+                    setTextColor(textColor)
+                })
+
+                check(if (currentMode == VoiceActivationMode.HOTWORD) hotwordId else tapId)
+                setOnCheckedChangeListener { _, checkedId ->
+                    val mode = if (checkedId == hotwordId) VoiceActivationMode.HOTWORD else VoiceActivationMode.TAP_TO_TALK
+                    AuraPreferences.setVoiceActivationMode(this@SettingsActivity, mode)
+                    if (::hotwordSwitch.isInitialized) {
+                        hotwordSwitch.isChecked = mode == VoiceActivationMode.HOTWORD
+                    }
+                    Toast.makeText(this@SettingsActivity, "Voice mode updated.", Toast.LENGTH_SHORT).show()
+                }
+            })
         }
     }
 
@@ -358,7 +408,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun refreshStatuses() {
         if (::accessibilityStatus.isInitialized) {
-            accessibilityStatus.text = if (AuraAccessibilityService.isEnabled()) "Enabled" else "Not enabled"
+            accessibilityStatus.text = if (AuraAccessibilityService.isEnabled(this)) "Enabled" else "Not enabled"
         }
         if (::usageAccessStatus.isInitialized) {
             usageAccessStatus.text = if (screenTimeTool.isUsageAccessEnabled()) "Enabled" else "Not enabled"

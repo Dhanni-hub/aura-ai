@@ -14,6 +14,8 @@ import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import com.auraai.app.MainActivity
 import com.auraai.app.R
+import com.auraai.app.settings.AuraPreferences
+import com.auraai.app.settings.VoiceActivationMode
 
 class AuraOverlayService : Service() {
 
@@ -130,7 +132,9 @@ class AuraOverlayService : Service() {
         }
 
         horizontalLayout.addView(auraBadge)
-        horizontalLayout.addView(micButton)
+        if (AuraPreferences.getVoiceActivationMode(context) == VoiceActivationMode.TAP_TO_TALK) {
+            horizontalLayout.addView(micButton)
+        }
         container.addView(horizontalLayout)
 
         container.setOnClickListener {

@@ -1,7 +1,11 @@
 package com.auraai.app.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
+import android.content.Context
 import android.os.Build
+import android.provider.Settings
+import android.text.TextUtils
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.auraai.app.commands.ScreenReadMode
@@ -149,6 +153,29 @@ class AuraAccessibilityService : AccessibilityService() {
         private var instance: AuraAccessibilityService? = null
         
         fun isEnabled(): Boolean = instance != null
+
+        fun isEnabled(context: Context): Boolean {
+            if (instance != null) return true
+
+            val expectedName = ComponentName(context, AuraAccessibilityService::class.java).flattenToString()
+            val expectedShortName = ComponentName(context, AuraAccessibilityService::class.java).flattenToShortString()
+            val enabledServices = Settings.Secure.getString(
+                context.contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+
+            val splitter = TextUtils.SimpleStringSplitter(':')
+            splitter.setString(enabledServices)
+            for (service in splitter) {
+                if (service.equals(expectedName, ignoreCase = true) ||
+                    service.equals(expectedShortName, ignoreCase = true)
+                ) {
+                    return true
+                }
+            }
+
+            return false
+        }
         
         fun get(): AuraAccessibilityService? = instance
     }

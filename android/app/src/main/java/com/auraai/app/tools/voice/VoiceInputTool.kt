@@ -2,7 +2,6 @@ package com.auraai.app.tools.voice
 
 import android.content.Context
 import android.content.Intent
-import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,23 +17,41 @@ class VoiceInputTool(
     private val onListeningFinished: () -> Unit,
     private val onTranscriptReceived: (String) -> Unit,
     private val onError: (String) -> Unit,
-    private val onHotwordDetected: () -> Unit = {}
+    private val onHotwordDetected: () -> Unit = {},
+    private val isHotwordEnabled: () -> Boolean = { true }
 ) {
     private val appContext = context.applicationContext
-    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListening = false
     private var isHotwordMode = false
     private var lastRestartTime = 0L
+    private var hotwordDetectedLatch = false
+    private var ignoreNextRecognizerError = false
+    private var lastOwner = AuraAudioOwner.NONE
 
     fun startHotwordListening() {
-        if (isListening) return
+        if (!isHotwordEnabled()) {
+            Log.d("AuraVoice", "Hotword disabled - not starting")
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
+            return
+        }
+        if (isListening) {
+            Log.d("AuraVoice", "Hotword skipped because recognizer is already listening")
+            return
+        }
+        if (!AuraAudioCoordinator.acquire(AuraAudioOwner.HOTWORD)) {
+            Log.d("AuraVoice", "Microphone busy - skipping hotword")
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+            rearmHotwordIfEnabled(2_000L)
+            return
+        }
         
         // Rate limit restarts to avoid system beeps and CPU load
         val now = System.currentTimeMillis()
         if (now - lastRestartTime < 1000) {
+            AuraAudioCoordinator.release(AuraAudioOwner.HOTWORD)
             mainHandler.postDelayed({ startHotwordListening() }, 1000 - (now - lastRestartTime))
             return
         }
@@ -42,39 +59,50 @@ class VoiceInputTool(
 
         Log.d("AuraVoice", "Hotword listener started")
         isHotwordMode = true
+        lastOwner = AuraAudioOwner.HOTWORD
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_LISTENING)
         startListeningInternal(isHotword = true)
     }
 
-    fun startListening() {
+    fun startListening(owner: AuraAudioOwner = AuraAudioOwner.TAP_TO_TALK) {
         if (isListening && !isHotwordMode) {
             return
         }
         if (isListening && isHotwordMode) {
-            stopListening()
+            Log.d("AuraVoice", "Starting voice command - pausing hotword")
+            cancelCurrentRecognition()
+            mainHandler.postDelayed({ startListening(owner) }, 350)
+            return
+        }
+        if (!AuraAudioCoordinator.acquire(owner)) {
+            onError("The microphone is busy. Please wait a moment and try again.")
+            return
         }
         Log.d("AuraVoice", "Command listener started")
         isHotwordMode = false
+        lastOwner = owner
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMMAND_LISTENING)
         startListeningInternal(isHotword = false)
     }
 
     private fun startListeningInternal(isHotword: Boolean) {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
+            AuraAudioCoordinator.release(if (isHotword) AuraAudioOwner.HOTWORD else lastOwner)
             onError("Speech recognition is unavailable on this device.")
             return
         }
 
         createRecognizerIfNeeded()
         val recognizer = speechRecognizer ?: run {
+            AuraAudioCoordinator.release(if (isHotword) AuraAudioOwner.HOTWORD else lastOwner)
             onError("Voice input could not start. Please try again.")
             return
         }
 
         isListening = true
+        hotwordDetectedLatch = false
         if (!isHotword) {
             onListeningStarted()
-        } else {
-            // Mute system beeps during hotword cycle
-            suppressSystemBeeps(true)
         }
 
         val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -88,27 +116,25 @@ class VoiceInputTool(
         recognizer.startListening(recognizerIntent)
     }
 
-    private fun suppressSystemBeeps(suppress: Boolean) {
-        try {
-            if (suppress) {
-                audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_MUTE, 0)
-                audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_MUTE, 0)
-            } else {
-                audioManager.adjustStreamVolume(AudioManager.STREAM_NOTIFICATION, AudioManager.ADJUST_UNMUTE, 0)
-                audioManager.adjustStreamVolume(AudioManager.STREAM_SYSTEM, AudioManager.ADJUST_UNMUTE, 0)
-            }
-        } catch (e: Exception) {
-            Log.e("AuraVoice", "Error adjusting volume", e)
-        }
-    }
-
     fun stopListening() {
         if (!isListening) {
             return
         }
         Log.d("AuraVoice", "Voice input stopped")
         speechRecognizer?.stopListening()
-        suppressSystemBeeps(false)
+        releaseCurrentOwner()
+    }
+
+    fun cancelCurrentRecognition() {
+        if (!isListening) return
+        Log.d("AuraVoice", "Voice input cancelled")
+        val ownerToRelease = if (isHotwordMode) AuraAudioOwner.HOTWORD else lastOwner
+        speechRecognizer?.cancel()
+        isListening = false
+        isHotwordMode = false
+        hotwordDetectedLatch = false
+        ignoreNextRecognizerError = true
+        AuraAudioCoordinator.release(ownerToRelease)
     }
 
     fun release() {
@@ -117,8 +143,25 @@ class VoiceInputTool(
         speechRecognizer?.destroy()
         speechRecognizer = null
         isListening = false
-        suppressSystemBeeps(false)
+        isHotwordMode = false
+        hotwordDetectedLatch = false
+        AuraAudioCoordinator.forceRelease()
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
         mainHandler.removeCallbacksAndMessages(null)
+    }
+
+    private fun releaseCurrentOwner() {
+        AuraAudioCoordinator.release(if (isHotwordMode) AuraAudioOwner.HOTWORD else lastOwner)
+    }
+
+    private fun rearmHotwordIfEnabled(delayMs: Long = 500L) {
+        if (!isHotwordEnabled()) {
+            Log.d("AuraVoice", "Hotword disabled - not rearming")
+            return
+        }
+        mainHandler.postDelayed({
+            if (isHotwordEnabled()) startHotwordListening()
+        }, delayMs)
     }
 
     private fun createRecognizerIfNeeded() {
@@ -145,16 +188,20 @@ class VoiceInputTool(
                         val wasHotword = isHotwordMode
                         isListening = false
                         isHotwordMode = false
-                        suppressSystemBeeps(false)
+                        if (ignoreNextRecognizerError) {
+                            ignoreNextRecognizerError = false
+                            AuraAudioCoordinator.forceRelease()
+                            return
+                        }
+                        AuraAudioCoordinator.release(if (wasHotword) AuraAudioOwner.HOTWORD else lastOwner)
 
                         if (!wasHotword) {
                             onListeningFinished()
                             onError(errorMessage(error))
                         } else {
                             // Restart hotword listening on timeout/error with a small cooldown
-                            mainHandler.postDelayed({
-                                startHotwordListening()
-                            }, 500)
+                            AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                            rearmHotwordIfEnabled()
                         }
                     }
 
@@ -162,7 +209,7 @@ class VoiceInputTool(
                         val wasHotword = isHotwordMode
                         isListening = false
                         isHotwordMode = false
-                        suppressSystemBeeps(false)
+                        AuraAudioCoordinator.release(if (wasHotword) AuraAudioOwner.HOTWORD else lastOwner)
 
                         if (!wasHotword) onListeningFinished()
 
@@ -172,30 +219,35 @@ class VoiceInputTool(
                         if (wasHotword) {
                             if (isAuraHotword(transcript)) {
                                 Log.d("AuraVoice", "Hotword detected in results")
-                                onHotwordDetected()
+                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_DETECTED)
+                                emitHotwordDetected()
                             } else {
-                                startHotwordListening()
+                                rearmHotwordIfEnabled()
                             }
                         } else {
                             if (transcript.isBlank()) {
                                 onError("I did not hear a command. Please try again.")
                                 return
                             }
+                            AuraAudioCoordinator.setHotwordState(AuraHotwordState.PROCESSING)
                             onTranscriptReceived(transcript)
                         }
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
-                        if (isHotwordMode) {
+                        if (isHotwordMode && !hotwordDetectedLatch) {
                             val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                             val transcript = matches.firstOrNull()?.trim().orEmpty()
                             if (isAuraHotword(transcript)) {
                                 Log.d("AuraVoice", "Hotword detected in partials")
+                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_DETECTED)
+                                hotwordDetectedLatch = true
                                 isListening = false
                                 isHotwordMode = false
-                                suppressSystemBeeps(false)
+                                AuraAudioCoordinator.release(AuraAudioOwner.HOTWORD)
+                                ignoreNextRecognizerError = true
                                 speechRecognizer?.cancel() // Stop immediately to start command session
-                                onHotwordDetected()
+                                emitHotwordDetected()
                             }
                         }
                     }
@@ -207,6 +259,14 @@ class VoiceInputTool(
                 }
             )
         }
+    }
+
+    private fun emitHotwordDetected() {
+        if (!isHotwordEnabled()) {
+            Log.d("AuraVoice", "Ignoring hotword because setting is disabled")
+            return
+        }
+        onHotwordDetected()
     }
 
     private fun isAuraHotword(transcript: String): Boolean {

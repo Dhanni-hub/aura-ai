@@ -79,6 +79,14 @@ sealed interface VoiceDialogueState {
         val prompt: String
     ) : VoiceDialogueState
 
+    data class AwaitingAppName(
+        val prompt: String
+    ) : VoiceDialogueState
+
+    data class AwaitingTimerDuration(
+        val prompt: String
+    ) : VoiceDialogueState
+
         data class AwaitingReminderConfirmation(
         val prompt: String
     ) : VoiceDialogueState

@@ -42,16 +42,22 @@ import com.auraai.app.tools.contacts.ContactMatch
 import com.auraai.app.tools.contacts.DirectContactTool
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.messages.SmsTool
+import com.auraai.app.tools.notes.NotesTool
 import com.auraai.app.tools.reminders.ReminderTool
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.settings.AuraPreferences
 import com.auraai.app.settings.SettingsActivity
+import com.auraai.app.settings.VoiceActivationMode
 import com.auraai.app.ui.AuraScreen
 import com.auraai.app.ui.VoiceInputState
+import com.auraai.app.tools.voice.AuraAudioOwner
+import com.auraai.app.tools.voice.AuraAudioCoordinator
+import com.auraai.app.tools.voice.AuraHotwordState
 import com.auraai.app.service.AuraOverlayService
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
@@ -75,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var systemIntentTool: SystemIntentTool
     private lateinit var smsTool: SmsTool
     private lateinit var reminderTool: ReminderTool
+    private lateinit var notesTool: NotesTool
     private lateinit var speechTool: SpeechTool
     private lateinit var voiceInputTool: VoiceInputTool
 
@@ -98,11 +105,15 @@ class MainActivity : AppCompatActivity() {
     private var pendingDirectContactName: String? = null
     private var pendingDirectContactPhoneNumber: String? = null
     private var directContactCreationInProgress = false
+    private var stopwatchStartedAtMillis: Long? = null
+    private var stopwatchElapsedMillis: Long = 0L
     private var voiceDialogueState: VoiceDialogueState = VoiceDialogueState.None
     private var shouldAutoListen = false
     private var isDestroyedForAura = false
-    private var isHotwordEnabled = true
+    private var isHotwordEnabled = false
+    private var voiceActivationMode = VoiceActivationMode.TAP_TO_TALK
     private var isHotwordTriggered = false
+    private var lastUserInteractionAtMillis = 0L
     private var pendingScreenReadRemainder: String? = null
     private val settingsPrefs by lazy { AuraPreferences.prefs(this) }
 
@@ -113,7 +124,7 @@ class MainActivity : AppCompatActivity() {
                 voiceInputTool.stopListening()
             } else if (intent?.action == Intent.ACTION_SCREEN_ON) {
                 Log.d("AuraUsage", "Screen on: re-arming hotword detection")
-                if (isHotwordEnabled && voiceDialogueState == VoiceDialogueState.None) {
+                if (canRunHotword()) {
                     voiceInputTool.startHotwordListening()
                 }
             }
@@ -135,7 +146,7 @@ class MainActivity : AppCompatActivity() {
     private val microphonePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) {
-                startVoiceInput()
+                startVoiceInput(if (voiceActivationMode == VoiceActivationMode.HOTWORD) AuraAudioOwner.COMMAND else AuraAudioOwner.TAP_TO_TALK)
             } else {
                 Log.e("AuraUsage", "Microphone permission request failed/denied")
                 renderState(AssistantUiState.Error("Microphone permission was denied. Tap to Talk needs it for voice commands."))
@@ -274,6 +285,7 @@ class MainActivity : AppCompatActivity() {
         systemIntentTool = SystemIntentTool(this)
         smsTool = SmsTool(this)
         reminderTool = ReminderTool(this)
+        notesTool = NotesTool(this)
 
         speechTool = SpeechTool(
             context = this,
@@ -294,6 +306,9 @@ class MainActivity : AppCompatActivity() {
             },
             onSpeechStarted = {
                 runOnUiThread {
+                    AuraAudioCoordinator.setHotwordState(
+                        if (isHotwordTriggered) AuraHotwordState.SPEAKING_ACTIVATION else AuraHotwordState.SPEAKING_RESPONSE
+                    )
                     auraScreen.updateVoiceInputButton(VoiceInputState.SPEAKING)
                 }
             },
@@ -302,7 +317,10 @@ class MainActivity : AppCompatActivity() {
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
                     if (isHotwordTriggered) {
                         isHotwordTriggered = false
-                        requestVoiceInput()
+                        startVoiceInput(AuraAudioOwner.COMMAND)
+                    } else if (canRunHotword()) {
+                        AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                        voiceInputTool.startHotwordListening()
                     }
                 }
             }
@@ -332,10 +350,14 @@ class MainActivity : AppCompatActivity() {
             },
             onHotwordDetected = {
                 runOnUiThread {
+                    if (!canRunHotword() || isHotwordTriggered) return@runOnUiThread
+                    Log.d("AuraVoice", "Hotword detected")
+                    markUserInteraction()
                     isHotwordTriggered = true
                     speechTool.speak("I'm listening.")
                 }
-            }
+            },
+            isHotwordEnabled = { isHotwordEnabled }
         )
 
         setContentView(auraScreen.rootView)
@@ -357,7 +379,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleIntent(intent: Intent) {
         if (intent.getBooleanExtra(AuraOverlayService.EXTRA_START_LISTENING, false)) {
-            requestVoiceInput()
+            if (voiceActivationMode == VoiceActivationMode.TAP_TO_TALK) {
+                requestVoiceInput()
+            } else {
+                auraScreen.showStatus("Voice activation mode is on. Say Hey Aura.")
+            }
         }
     }
 
@@ -366,8 +392,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applySettingsPreferences() {
-        isHotwordEnabled = settingsPrefs.getBoolean(AuraPreferences.KEY_HOTWORD_ENABLED, true)
+        AuraPreferences.applyHotwordSafetyReset(this)
+        voiceActivationMode = AuraPreferences.getVoiceActivationMode(this)
+        isHotwordEnabled = AuraPreferences.isHotwordEnabled(this)
         speechTool.setMuted(settingsPrefs.getBoolean(AuraPreferences.KEY_SPEECH_MUTED, false))
+        auraScreen.setTapToTalkVisible(voiceActivationMode == VoiceActivationMode.TAP_TO_TALK)
+
+        if (!canRunHotword()) {
+            Log.d("AuraVoice", "Hotword disabled or mode is Tap to Talk - stopping listener")
+            voiceInputTool.cancelCurrentRecognition()
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
+        } else {
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+        }
 
         if (settingsPrefs.getBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, false) && Settings.canDrawOverlays(this)) {
             val intent = Intent(this, AuraOverlayService::class.java)
@@ -382,7 +419,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applySettingsPreferences()
-        if (isHotwordEnabled) {
+        if (canRunHotword()) {
             voiceInputTool.startHotwordListening()
         }
     }
@@ -414,8 +451,10 @@ class MainActivity : AppCompatActivity() {
     private fun toggleHotword(enabled: Boolean) {
         isHotwordEnabled = enabled
         if (enabled) {
+            voiceActivationMode = VoiceActivationMode.HOTWORD
             voiceInputTool.startHotwordListening()
         } else {
+            voiceActivationMode = VoiceActivationMode.TAP_TO_TALK
             voiceInputTool.stopListening()
         }
     }
@@ -431,14 +470,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestVoiceInput() {
+        markUserInteraction()
+        if (voiceActivationMode != VoiceActivationMode.TAP_TO_TALK) {
+            auraScreen.showStatus("Tap to Talk is disabled in voice activation mode.")
+            return
+        }
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-        if (granted) startVoiceInput() else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        if (granted) startVoiceInput(AuraAudioOwner.TAP_TO_TALK) else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
     }
 
-    private fun startVoiceInput() {
+    private fun startVoiceInput(owner: AuraAudioOwner) {
         shouldAutoListen = false
         speechTool.stop()
-        voiceInputTool.startListening()
+        voiceInputTool.startListening(owner)
+    }
+
+    private fun canRunHotword(): Boolean {
+        return voiceActivationMode == VoiceActivationMode.HOTWORD &&
+            isHotwordEnabled &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+            voiceDialogueState == VoiceDialogueState.None &&
+            !isHotwordTriggered
     }
 
     private fun scheduleAutomaticListening() {
@@ -446,7 +498,8 @@ class MainActivity : AppCompatActivity() {
         shouldAutoListen = false
         auraScreen.rootView.postDelayed({
             if (!isDestroyedForAura && voiceDialogueState != VoiceDialogueState.None) {
-                requestVoiceInput()
+                val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                if (granted) startVoiceInput(AuraAudioOwner.COMMAND) else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
         }, 500)
     }
@@ -495,6 +548,14 @@ class MainActivity : AppCompatActivity() {
             }
             is VoiceDialogueState.AwaitingScreenTimeApp -> {
                 handleScreenTimeAppResponse(transcript)
+                return
+            }
+            is VoiceDialogueState.AwaitingAppName -> {
+                handleAppNameResponse(transcript)
+                return
+            }
+            is VoiceDialogueState.AwaitingTimerDuration -> {
+                handleTimerDurationResponse(transcript)
                 return
             }
             else -> Unit
@@ -734,6 +795,64 @@ class MainActivity : AppCompatActivity() {
         handleScreenTimeQuery(AuraCommand.ScreenTimeQuery(appName, isWeekly = false))
     }
 
+    private fun askForAppName() {
+        val prompt = "Which app should I open?"
+        voiceDialogueState = VoiceDialogueState.AwaitingAppName(prompt)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleAppNameResponse(transcript: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val appName = transcript.trim()
+        if (appName.isBlank()) {
+            repeatDialoguePrompt("Please say the app name.")
+            return
+        }
+
+        clearVoiceDialogue()
+        runOpenAppCommand(appName)
+    }
+
+    private fun askForTimerDuration() {
+        val prompt = "For how many minutes?"
+        voiceDialogueState = VoiceDialogueState.AwaitingTimerDuration(prompt)
+        renderDialoguePrompt(prompt)
+    }
+
+    private fun handleTimerDurationResponse(transcript: String) {
+        when (voiceDialogueInterpreter.interpret(transcript)) {
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> {
+                cancelCurrentDialogue()
+                return
+            }
+            VoiceDialogueResponse.Repeat -> {
+                repeatDialoguePrompt()
+                return
+            }
+            else -> Unit
+        }
+
+        val minutes = Regex("\\d+").find(transcript)?.value?.toIntOrNull()
+        if (minutes == null || minutes <= 0) {
+            repeatDialoguePrompt("Please say a timer length in minutes.")
+            return
+        }
+
+        clearVoiceDialogue()
+        startTimer(minutes)
+    }
+
     private fun handleVoiceChoice(choiceIndex: Int) {
         when (val state = voiceDialogueState) {
             is VoiceDialogueState.AwaitingContactChoice -> {
@@ -813,6 +932,8 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingContactPhoneForCreation -> state.prompt
         is VoiceDialogueState.AwaitingReminderTime -> state.prompt
         is VoiceDialogueState.AwaitingScreenTimeApp -> state.prompt
+        is VoiceDialogueState.AwaitingAppName -> state.prompt
+        is VoiceDialogueState.AwaitingTimerDuration -> state.prompt
         VoiceDialogueState.None -> "There is nothing to repeat."
     }
 
@@ -852,7 +973,9 @@ class MainActivity : AppCompatActivity() {
             is VoiceDialogueState.AwaitingContactNameForCreation,
             is VoiceDialogueState.AwaitingContactPhoneForCreation,
             is VoiceDialogueState.AwaitingReminderTime,
-            is VoiceDialogueState.AwaitingScreenTimeApp -> {
+            is VoiceDialogueState.AwaitingScreenTimeApp,
+            is VoiceDialogueState.AwaitingAppName,
+            is VoiceDialogueState.AwaitingTimerDuration -> {
                 clearPendingMessage()
                 clearVoiceDialogue()
                 renderState(AssistantUiState.Success("Cancelled."))
@@ -883,6 +1006,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleTypedCommand(input: String) {
+        markUserInteraction()
         auraScreen.hideAppChoices()
         auraScreen.hideContactChoices()
         auraScreen.hideAppManagementConfirmation()
@@ -1019,6 +1143,58 @@ class MainActivity : AppCompatActivity() {
                 AuraCommand.AskScreenTimeApp -> {
                     auraScreen.clearCommandInput()
                     askForScreenTimeApp()
+                }
+                AuraCommand.AskAppName -> {
+                    auraScreen.clearCommandInput()
+                    askForAppName()
+                }
+                AuraCommand.AskTimerDuration -> {
+                    auraScreen.clearCommandInput()
+                    askForTimerDuration()
+                }
+                is AuraCommand.StartTimer -> {
+                    auraScreen.clearCommandInput()
+                    startTimer(command.durationMinutes)
+                }
+                AuraCommand.StartStopwatch -> {
+                    auraScreen.clearCommandInput()
+                    startStopwatch()
+                }
+                AuraCommand.StopStopwatch -> {
+                    auraScreen.clearCommandInput()
+                    stopStopwatch()
+                }
+                AuraCommand.ResetStopwatch -> {
+                    auraScreen.clearCommandInput()
+                    resetStopwatch()
+                }
+                AuraCommand.StopwatchElapsed -> {
+                    auraScreen.clearCommandInput()
+                    reportStopwatchElapsed()
+                }
+                is AuraCommand.AddNote -> {
+                    auraScreen.clearCommandInput()
+                    addNote(command.text)
+                }
+                AuraCommand.ShowNotes -> {
+                    auraScreen.clearCommandInput()
+                    showNotes()
+                }
+                AuraCommand.ClearNotes -> {
+                    auraScreen.clearCommandInput()
+                    clearNotes()
+                }
+                AuraCommand.CurrentTime -> {
+                    auraScreen.clearCommandInput()
+                    reportCurrentTime()
+                }
+                AuraCommand.CurrentDate -> {
+                    auraScreen.clearCommandInput()
+                    reportCurrentDate()
+                }
+                is AuraCommand.Clarify -> {
+                    auraScreen.clearCommandInput()
+                    renderDialoguePrompt(command.message)
                 }
                 is AuraCommand.ScreenTimeQuery -> {
                     auraScreen.clearCommandInput()
@@ -1165,7 +1341,7 @@ class MainActivity : AppCompatActivity() {
     private fun requestAppManagement(query: String) {
         val matches = appLaunchTool.findLaunchableApps(query)
         if (matches.isEmpty()) {
-            renderState(AssistantUiState.Error("I could not find a launchable app named $query."))
+            renderState(AssistantUiState.Error("I couldn't find an app called $query."))
             return
         }
         val exact = matches.firstOrNull { normalizeAppName(it.label) == normalizeAppName(query) }
@@ -2053,6 +2229,102 @@ class MainActivity : AppCompatActivity() {
         checkUsageLimits()
     }
 
+    private fun startTimer(minutes: Int) {
+        if (minutes <= 0) {
+            askForTimerDuration()
+            return
+        }
+        val label = if (minutes == 1) "1 minute" else "$minutes minutes"
+        renderState(AssistantUiState.Success("Timer set for $label."))
+        auraScreen.rootView.postDelayed({
+            if (!isDestroyedForAura) {
+                renderState(AssistantUiState.Success("Your $label timer is up."))
+            }
+        }, TimeUnit.MINUTES.toMillis(minutes.toLong()))
+    }
+
+    private fun startStopwatch() {
+        if (stopwatchStartedAtMillis != null) {
+            renderState(AssistantUiState.Success("Stopwatch is already running."))
+            return
+        }
+        stopwatchStartedAtMillis = System.currentTimeMillis()
+        renderState(AssistantUiState.Success("Stopwatch started."))
+    }
+
+    private fun stopStopwatch() {
+        val startedAt = stopwatchStartedAtMillis
+        if (startedAt == null) {
+            renderState(AssistantUiState.Success("Stopwatch is not running."))
+            return
+        }
+        stopwatchElapsedMillis += System.currentTimeMillis() - startedAt
+        stopwatchStartedAtMillis = null
+        renderState(AssistantUiState.Success("Stopwatch stopped at ${formatElapsed(stopwatchElapsedMillis)}."))
+    }
+
+    private fun resetStopwatch() {
+        stopwatchStartedAtMillis = null
+        stopwatchElapsedMillis = 0L
+        renderState(AssistantUiState.Success("Stopwatch reset."))
+    }
+
+    private fun reportStopwatchElapsed() {
+        val elapsed = stopwatchElapsedMillis + (stopwatchStartedAtMillis?.let { System.currentTimeMillis() - it } ?: 0L)
+        if (elapsed <= 0L) {
+            renderState(AssistantUiState.Success("Stopwatch has not started yet."))
+        } else {
+            renderState(AssistantUiState.Success(formatElapsed(elapsed)))
+        }
+    }
+
+    private fun addNote(note: String) {
+        val cleaned = note.trim()
+        if (cleaned.isBlank()) {
+            renderState(AssistantUiState.Error("What should I write in the note?"))
+            return
+        }
+        notesTool.add(cleaned)
+        renderState(AssistantUiState.Success("Note added: $cleaned."))
+    }
+
+    private fun showNotes() {
+        val notes = notesTool.getAll()
+        if (notes.isEmpty()) {
+            renderState(AssistantUiState.Success("You have no notes."))
+            return
+        }
+        val preview = notes.take(5).joinToString("; ")
+        val suffix = if (notes.size > 5) " and ${notes.size - 5} more." else "."
+        renderState(AssistantUiState.Success("You have ${notes.size} notes: $preview$suffix"))
+    }
+
+    private fun clearNotes() {
+        notesTool.clear()
+        renderState(AssistantUiState.Success("Notes cleared."))
+    }
+
+    private fun reportCurrentTime() {
+        val time = LocalTime.now().format(DateTimeFormatter.ofPattern("h:mm a", Locale.US))
+        renderState(AssistantUiState.Success("It's $time."))
+    }
+
+    private fun reportCurrentDate() {
+        val date = LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, MMMM d", Locale.US))
+        renderState(AssistantUiState.Success("Today is $date."))
+    }
+
+    private fun formatElapsed(elapsedMillis: Long): String {
+        val totalSeconds = TimeUnit.MILLISECONDS.toSeconds(elapsedMillis).coerceAtLeast(0)
+        val minutes = totalSeconds / 60
+        val seconds = totalSeconds % 60
+        return when {
+            minutes <= 0 -> "$seconds ${if (seconds == 1L) "second" else "seconds"}."
+            seconds == 0L -> "$minutes ${if (minutes == 1L) "minute" else "minutes"}."
+            else -> "$minutes ${if (minutes == 1L) "minute" else "minutes"} $seconds ${if (seconds == 1L) "second" else "seconds"}."
+        }
+    }
+
     private fun checkUsageLimits() {
         if (!screenTimeTool.isUsageAccessEnabled()) return
         if (!usageLimitTool.isFocusModeActive(minutesSinceMidnight())) return
@@ -2122,6 +2394,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderDialoguePrompt(message: String) {
+        markUserInteraction()
         shouldAutoListen = true
         auraScreen.showStatus(message)
         if (speechTool.isMuted()) {
@@ -2149,7 +2422,7 @@ class MainActivity : AppCompatActivity() {
                          state is AssistantUiState.Error || 
                          (state is AssistantUiState.Processing && !message.contains("Listening", ignoreCase = true))
 
-        if (shouldSpeak) {
+        if (shouldSpeak && shouldSpeakForCurrentInteraction()) {
             speechTool.speak(message)
         }
 
@@ -2163,9 +2436,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Always try to re-arm hotword when in Idle state
-        if (state is AssistantUiState.Idle && isHotwordEnabled) {
+        if (state is AssistantUiState.Idle && canRunHotword()) {
             voiceInputTool.startHotwordListening()
         }
+    }
+
+    private fun markUserInteraction() {
+        lastUserInteractionAtMillis = System.currentTimeMillis()
+    }
+
+    private fun shouldSpeakForCurrentInteraction(): Boolean {
+        return System.currentTimeMillis() - lastUserInteractionAtMillis < 90_000L
     }
 
     private fun handleReadScreenCommand(mode: ScreenReadMode) {
@@ -2175,7 +2456,7 @@ class MainActivity : AppCompatActivity() {
             mode
         }
 
-        if (!AuraAccessibilityService.isEnabled()) {
+        if (!AuraAccessibilityService.isEnabled(this)) {
             val prompt = "I need Accessibility permission to read your screen. Open Accessibility settings? Say yes or no."
             voiceDialogueState = VoiceDialogueState.AwaitingAccessibilityConfirmation(prompt)
             auraScreen.showAccessibilityConfirmation("Enable screen reader? Aura will read what is on your screen using accessibility APIs (no screen capture required).")
