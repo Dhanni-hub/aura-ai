@@ -29,6 +29,12 @@ import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.tools.ToolResult
 import com.auraai.app.tools.AuraToolContracts
+import com.auraai.app.memory.AuraMemory
+import com.auraai.app.memory.AuraMemoryService
+import com.auraai.app.memory.MemoryResult
+import com.auraai.app.memory.SqliteAuraMemoryRepository
+import com.auraai.app.memory.MemoryMatchState
+import com.auraai.app.memory.memoryMatchState
 import com.auraai.app.tools.SystemIntentTool
 import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
@@ -91,6 +97,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var phoneDoctorTool: PhoneDoctorTool
     private lateinit var speechTool: SpeechTool
     private lateinit var voiceInputTool: VoiceInputTool
+    private lateinit var auraMemoryService: AuraMemoryService
+    private lateinit var auraMemoryRepository: SqliteAuraMemoryRepository
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
@@ -294,6 +302,11 @@ class MainActivity : AppCompatActivity() {
         reminderTool = ReminderTool(this)
         notesTool = NotesTool(this)
         phoneDoctorTool = PhoneDoctorTool(this, screenTimeTool)
+        auraMemoryRepository = SqliteAuraMemoryRepository(this)
+        auraMemoryService = AuraMemoryService(
+            repository = auraMemoryRepository,
+            isMemoryEnabled = { AuraPreferences.isMemoryEnabled(this) }
+        )
 
         speechTool = SpeechTool(
             context = this,
@@ -505,6 +518,7 @@ class MainActivity : AppCompatActivity() {
         flashlightTool.release()
         speechTool.release()
         voiceInputTool.release()
+        auraMemoryRepository.close()
         super.onDestroy()
     }
 
@@ -1309,6 +1323,22 @@ class MainActivity : AppCompatActivity() {
                 AuraCommand.ClearNotes -> {
                     auraScreen.clearCommandInput()
                     requestClearNotesConfirmation()
+                }
+                is AuraCommand.RememberMemory -> {
+                    auraScreen.clearCommandInput()
+                    requestMemoryCreateConfirmation(command.content)
+                }
+                is AuraCommand.SearchMemories -> {
+                    auraScreen.clearCommandInput()
+                    searchMemories(command.query)
+                }
+                AuraCommand.ListMemories -> {
+                    auraScreen.clearCommandInput()
+                    listMemories()
+                }
+                is AuraCommand.ForgetMemory -> {
+                    auraScreen.clearCommandInput()
+                    requestForgetMemory(command.query)
                 }
                 AuraCommand.CurrentTime -> {
                     auraScreen.clearCommandInput()
@@ -2476,6 +2506,81 @@ class MainActivity : AppCompatActivity() {
             .setMessage("This will delete all saved notes.")
             .setNegativeButton("Cancel") { dialog, _ -> dialog.dismiss() }
             .setPositiveButton("Clear") { _, _ -> clearNotes() }
+            .show()
+    }
+
+    private fun requestMemoryCreateConfirmation(content: String) {
+        if (!AuraPreferences.isMemoryEnabled(this)) {
+            renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to save this."))
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Remember this?")
+            .setMessage(content)
+            .setNegativeButton("Cancel") { dialog, _ -> dialog.dismiss() }
+            .setPositiveButton("Remember") { _, _ ->
+                when (val result = auraMemoryService.create(content, source = "user_command")) {
+                    is MemoryResult.Success -> renderState(AssistantUiState.Success("I will remember that."))
+                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
+                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                }
+            }
+            .show()
+    }
+
+    private fun searchMemories(query: String) {
+        when (val result = auraMemoryService.search(query)) {
+            is MemoryResult.Success -> showMemoryResults(result.value, query)
+            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to search memories."))
+            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun listMemories() {
+        when (val result = auraMemoryService.list()) {
+            is MemoryResult.Success -> showMemoryResults(result.value, null)
+            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to view memories."))
+            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun showMemoryResults(memories: List<AuraMemory>, query: String?) {
+        if (memories.isEmpty()) {
+            renderState(AssistantUiState.Success(if (query == null) "You do not have any saved memories." else "I do not have a memory matching $query."))
+            return
+        }
+        val message = memories.joinToString("\n") { "${it.id}. ${it.content}" }
+        renderState(AssistantUiState.Success(if (query == null) "Your memories: $message" else "I found these memories: $message"))
+    }
+
+    private fun requestForgetMemory(query: String) {
+        when (val result = auraMemoryService.search(query)) {
+            is MemoryResult.Success -> when (memoryMatchState(result.value)) {
+                MemoryMatchState.NO_MATCH -> renderState(AssistantUiState.Success("I could not find a memory matching $query."))
+                MemoryMatchState.UNIQUE -> confirmForgetMemory(result.value.single())
+                MemoryMatchState.AMBIGUOUS -> android.app.AlertDialog.Builder(this)
+                    .setTitle("Which memory should I forget?")
+                    .setItems(result.value.map { it.content }.toTypedArray()) { _, index -> confirmForgetMemory(result.value[index]) }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            }
+            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to forget a memory."))
+            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        }
+    }
+
+    private fun confirmForgetMemory(memory: AuraMemory) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Forget this memory?")
+            .setMessage(memory.content)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Forget") { _, _ ->
+                when (val result = auraMemoryService.delete(memory.id)) {
+                    is MemoryResult.Success -> renderState(AssistantUiState.Success(if (result.value) "I forgot that memory." else "That memory was already removed."))
+                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
+                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                }
+            }
             .show()
     }
 

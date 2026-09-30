@@ -111,6 +111,22 @@ class ToolRegistryTest {
     }
 
     @Test
+    fun allMemoryToolsAreRegisteredOfflineWithValidatedArguments() {
+        val registry = AuraToolContracts.createRegistry(
+            executor = { ToolExecutor { _, _ -> success() } },
+            verifier = { ToolVerificationHandler { _, _, _ -> true } }
+        )
+        val memoryTools = setOf("memory.create", "memory.search", "memory.list", "memory.delete", "memory.clear")
+
+        assertTrue(registry.names().containsAll(memoryTools))
+        assertTrue(memoryTools.all(registry::isOfflineCapable))
+        assertEquals(null, AuraToolContracts.validateIntent("memory.create", mapOf("content" to "charger bedroom", "source" to "user_command", "confidence" to 95)))
+        assertEquals(null, AuraToolContracts.validateIntent("memory.delete", mapOf("query" to "charger")))
+        assertTrue(AuraToolContracts.validateIntent("memory.create", mapOf("content" to " ", "source" to "user_command", "confidence" to 95)) != null)
+        assertTrue(AuraToolContracts.validateIntent("memory.delete", emptyMap()) != null)
+    }
+
+    @Test
     fun parsedIntentExecutionHonorsClarificationAndIntentConfirmation() {
         val registry = AuraToolContracts.createRegistry(
             executor = { ToolExecutor { _, _ -> success() } },

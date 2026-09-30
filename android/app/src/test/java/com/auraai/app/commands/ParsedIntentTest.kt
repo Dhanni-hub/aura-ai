@@ -76,4 +76,25 @@ class ParsedIntentTest {
         assertEquals(AuraCommand.Unsupported, router.route("call Jane 12345678"))
         assertTrue(router.route("remind me to call Jane at 7 PM and 8 PM") is AuraCommand.AskReminderTime)
     }
+
+    @Test
+    fun localMemoryCommandsMapToStructuredIntents() {
+        val remember = router.parseIntent("Remember that my interview is Friday.")
+        assertEquals("memory.create", remember.intentType)
+        assertEquals("my interview is friday", remember.parameters["content"])
+        assertTrue(remember.requiresConfirmation)
+
+        val search = router.parseIntent("What do you remember about my interview?")
+        assertEquals("memory.search", search.intentType)
+        assertEquals("my interview", search.parameters["query"])
+
+        assertEquals("memory.list", router.parseIntent("Show my memories.").intentType)
+        assertEquals("charger", router.parseIntent("Forget my charger memory.").parameters["query"])
+    }
+
+    @Test
+    fun incompleteMemoryCommandsAskForTheMissingDetail() {
+        assertEquals("What should I remember?", router.parseIntent("Remember that.").clarificationReason)
+        assertEquals("Which memory should I forget?", router.parseIntent("Forget my memory.").clarificationReason)
+    }
 }

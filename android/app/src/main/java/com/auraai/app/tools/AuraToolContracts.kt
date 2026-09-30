@@ -50,6 +50,11 @@ object AuraToolContracts {
         Definition("notes.add", mapOf("text" to text(validate = ::nonBlank)), IntentRiskLevel.MEDIUM),
         Definition("notes.show"),
         Definition("notes.clear", risk = IntentRiskLevel.HIGH, confirmation = ToolConfirmationPolicy.ALWAYS),
+        Definition("memory.create", mapOf("content" to text(validate = ::nonBlank), "category" to text(false), "source" to text(), "confidence" to number(validate = ::confidencePercent)), IntentRiskLevel.MEDIUM, confirmation = ToolConfirmationPolicy.ALWAYS),
+        Definition("memory.search", mapOf("query" to text(validate = ::nonBlank))),
+        Definition("memory.list"),
+        Definition("memory.delete", mapOf("query" to text(validate = ::nonBlank)), IntentRiskLevel.HIGH, confirmation = ToolConfirmationPolicy.ALWAYS),
+        Definition("memory.clear", risk = IntentRiskLevel.HIGH, confirmation = ToolConfirmationPolicy.ALWAYS),
         Definition("time.current"),
         Definition("date.current"),
         Definition("phone.health_report"),
@@ -103,6 +108,7 @@ object AuraToolContracts {
     private fun supportedRadioTarget(value: String) = if (value in setOf("bluetooth", "wifi", "mobile data", "airplane")) null else "is not supported"
     private fun onOff(value: String) = if (value in setOf("on", "off")) null else "must be on or off"
     private fun positive(value: Int) = if (value > 0) null else "must be positive"
+    private fun confidencePercent(value: Int) = if (value in 0..100) null else "must be between 0 and 100"
     private fun timerDuration(value: Int) = if (value in 1..1440) null else "must be between 1 and 1440 minutes"
     private fun minutesOfDay(value: Int) = if (value in 0..1439) null else "must be between 0 and 1439"
     private fun alarmHour(value: Int) = if (value in 0..23) null else "must be between 0 and 23"

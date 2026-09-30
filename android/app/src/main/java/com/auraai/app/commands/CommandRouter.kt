@@ -25,6 +25,14 @@ class CommandRouter {
 
             isPhoneDoctorCommand(command) -> AuraCommand.PhoneHealthReport
 
+            command.startsWith("remember") -> parseRememberMemory(command)
+
+            command in setOf("show my memories", "show memories", "list my memories", "list memories", "what do you remember") -> AuraCommand.ListMemories
+
+            command.startsWith("what do you remember about ") -> parseMemorySearch(command)
+
+            command.startsWith("forget") -> parseForgetMemory(command)
+
             isNoteAddCommand(command) -> parseAddNoteCommand(command)
 
             command in setOf("show my notes", "show notes", "read my notes", "list my notes") -> AuraCommand.ShowNotes
@@ -298,6 +306,24 @@ class CommandRouter {
             command.startsWith("note:") ||
             command.startsWith("add note ") ||
             command.startsWith("add note:")
+    }
+
+    private fun parseRememberMemory(command: String): AuraCommand {
+        val content = command.replaceFirst(Regex("^remember(?:\\s+that)?\\s*"), "").trim()
+        return if (content.isBlank()) AuraCommand.Clarify("What should I remember?") else AuraCommand.RememberMemory(content)
+    }
+
+    private fun parseMemorySearch(command: String): AuraCommand {
+        val query = command.removePrefix("what do you remember about ").trim()
+        return if (query.isBlank()) AuraCommand.Clarify("What should I search your memories for?") else AuraCommand.SearchMemories(query)
+    }
+
+    private fun parseForgetMemory(command: String): AuraCommand {
+        val query = command
+            .replaceFirst(Regex("^forget\\s+(?:(?:my|the)\\s+)?(?:memory\\b\\s*)?(?:about\\s+)?"), "")
+            .replace(Regex("\\s+memory$"), "")
+            .trim()
+        return if (query.isBlank()) AuraCommand.Clarify("Which memory should I forget?") else AuraCommand.ForgetMemory(query)
     }
 
     private fun parseAddNoteCommand(command: String): AuraCommand {

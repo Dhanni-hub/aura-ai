@@ -2,6 +2,7 @@ package com.auraai.app.settings
 
 import android.Manifest
 import android.app.AppOpsManager
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -33,6 +34,8 @@ import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.service.AuraOverlayService
 import com.auraai.app.tools.apps.ScreenTimeTool
 import com.auraai.app.tools.apps.UsageLimitTool
+import com.auraai.app.memory.AuraMemory
+import com.auraai.app.memory.SqliteAuraMemoryRepository
 import java.util.Locale
 
 class SettingsActivity : AppCompatActivity() {
@@ -50,6 +53,8 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var hotwordSwitch: Switch
     private lateinit var focusModeSwitch: Switch
     private lateinit var speechSwitch: Switch
+    private lateinit var memorySwitch: Switch
+    private lateinit var memoryRepository: SqliteAuraMemoryRepository
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -66,6 +71,7 @@ class SettingsActivity : AppCompatActivity() {
 
         usageLimitTool = UsageLimitTool(this)
         screenTimeTool = ScreenTimeTool(this)
+        memoryRepository = SqliteAuraMemoryRepository(this)
 
         val prefs = AuraPreferences.prefs(this)
 
@@ -131,6 +137,7 @@ class SettingsActivity : AppCompatActivity() {
 
         content.addView(screenReaderModeRow())
         content.addView(focusModeRow())
+        content.addView(memoryManagementCard())
         content.addView(permissionNotesRow())
 
         setContentView(
@@ -145,6 +152,11 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshStatuses()
+    }
+
+    override fun onDestroy() {
+        if (::memoryRepository.isInitialized) memoryRepository.close()
+        super.onDestroy()
     }
 
     private fun header(): View {
@@ -375,6 +387,111 @@ class SettingsActivity : AppCompatActivity() {
                 setPadding(0, dp(4), 0, 0)
             })
         }
+    }
+
+    private fun memoryManagementCard(): View {
+        return card().apply {
+            addView(titleText("Local memory"))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Saved memories stay on this device and are separate from conversation history."
+                textSize = 13f
+                setTextColor(Color.DKGRAY)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+            memorySwitch = Switch(this@SettingsActivity).apply {
+                text = "Use local memory"
+                textSize = 15f
+                setTextColor(textColor)
+                isChecked = AuraPreferences.isMemoryEnabled(this@SettingsActivity)
+                setOnCheckedChangeListener { _, enabled -> AuraPreferences.setMemoryEnabled(this@SettingsActivity, enabled) }
+            }
+            addView(memorySwitch)
+            addView(memoryButton("View memories") { viewMemories() })
+            addView(memoryButton("Edit memory") { chooseMemory("Edit memory", ::editMemory) })
+            addView(memoryButton("Forget memory") { chooseMemory("Forget memory", ::confirmDeleteMemory) })
+            addView(memoryButton("Clear all memories") { confirmClearMemories() })
+        }
+    }
+
+    private fun memoryButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        background = rounded(primaryColor)
+        setOnClickListener { onClick() }
+        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(6)
+        }
+    }
+
+    private fun viewMemories() {
+        val memories = runCatching { memoryRepository.listEnabled() }.getOrElse {
+            Toast.makeText(this, "Could not load local memories.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val message = memories.takeIf { it.isNotEmpty() }
+            ?.joinToString("\n\n") { "${it.content}\nUpdated ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.updatedAt))}" }
+            ?: "No saved memories."
+        AlertDialog.Builder(this).setTitle("Your memories").setMessage(message).setPositiveButton("Done", null).show()
+    }
+
+    private fun chooseMemory(title: String, onSelected: (AuraMemory) -> Unit) {
+        val memories = runCatching { memoryRepository.listEnabled() }.getOrElse {
+            Toast.makeText(this, "Could not load local memories.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (memories.isEmpty()) {
+            Toast.makeText(this, "No saved memories.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(memories.map(AuraMemory::content).toTypedArray()) { _, index -> onSelected(memories[index]) }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun editMemory(memory: AuraMemory) {
+        val editor = EditText(this).apply {
+            setText(memory.content)
+            minLines = 3
+            maxLines = 8
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Edit memory")
+            .setView(editor)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save") { _, _ ->
+                val content = editor.text.toString().trim()
+                val saved = content.isNotBlank() && runCatching { memoryRepository.update(memory.id, content, memory.category, System.currentTimeMillis()) }.getOrDefault(false)
+                Toast.makeText(this, if (saved) "Memory updated." else "Could not update memory.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun confirmDeleteMemory(memory: AuraMemory) {
+        AlertDialog.Builder(this)
+            .setTitle("Forget memory?")
+            .setMessage(memory.content)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Forget") { _, _ ->
+                val deleted = runCatching { memoryRepository.delete(memory.id) }.getOrDefault(false)
+                Toast.makeText(this, if (deleted) "Memory deleted." else "Could not delete memory.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
+    }
+
+    private fun confirmClearMemories() {
+        AlertDialog.Builder(this)
+            .setTitle("Clear all memories?")
+            .setMessage("This permanently deletes every saved memory from this device.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear all") { _, _ ->
+                val cleared = runCatching { memoryRepository.clear() }.getOrNull()
+                Toast.makeText(this, cleared?.let { "Cleared $it memories." } ?: "Could not clear memories.", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun card(): LinearLayout {

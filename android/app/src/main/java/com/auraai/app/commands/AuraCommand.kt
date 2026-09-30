@@ -132,6 +132,20 @@ sealed interface AuraCommand {
 
     data object ClearNotes : AuraCommand
 
+    data class RememberMemory(
+        val content: String
+    ) : AuraCommand
+
+    data class SearchMemories(
+        val query: String
+    ) : AuraCommand
+
+    data object ListMemories : AuraCommand
+
+    data class ForgetMemory(
+        val query: String
+    ) : AuraCommand
+
     data object CurrentTime : AuraCommand
 
     data object CurrentDate : AuraCommand

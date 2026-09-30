@@ -248,6 +248,8 @@ class ToolRegistry(contracts: Collection<ToolContract>) {
 
     fun names(): Set<String> = contractsByName.keys
 
+    fun isOfflineCapable(name: String): Boolean = contractsByName[name]?.offlineCapable == true
+
     private fun rejected(reason: ToolFailureReason, message: String) =
         ToolRegistryResult.Rejected(reason, ErrorRecovery.message(reason, message))
 

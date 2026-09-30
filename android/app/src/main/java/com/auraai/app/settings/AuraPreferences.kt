@@ -10,6 +10,7 @@ object AuraPreferences {
     const val KEY_VOICE_ACTIVATION_MODE = "voice_activation_mode"
     const val KEY_OVERLAY_ENABLED = "overlay_enabled"
     const val KEY_SPEECH_MUTED = "speech_muted"
+    const val KEY_MEMORY_ENABLED = "memory_enabled"
     const val KEY_SCREEN_READER_MODE = "screen_reader_default_mode"
     private const val KEY_HOTWORD_SAFETY_RESET_DONE = "hotword_safety_reset_done"
 
@@ -31,6 +32,13 @@ object AuraPreferences {
     fun isHotwordEnabled(context: Context): Boolean {
         return getVoiceActivationMode(context) == VoiceActivationMode.HOTWORD &&
             prefs(context).getBoolean(KEY_HOTWORD_ENABLED, false)
+    }
+
+    fun isMemoryEnabled(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_MEMORY_ENABLED, true)
+
+    fun setMemoryEnabled(context: Context, enabled: Boolean) {
+        prefs(context).edit().putBoolean(KEY_MEMORY_ENABLED, enabled).apply()
     }
 
     fun applyHotwordSafetyReset(context: Context) {
