@@ -31,14 +31,13 @@ object AuraAudioCoordinator {
     @Synchronized
     fun acquire(requester: AuraAudioOwner): Boolean {
         if (owner == AuraAudioOwner.NONE) {
-            Log.d(TAG, "audio owner changed: NONE -> $requester")
+            Log.d(TAG, "AUDIO_OWNER_CHANGED timestamp=${System.currentTimeMillis()} previousOwner=NONE newOwner=$requester reason=acquire")
             owner = requester
             return true
         }
-        if (owner == requester) return true
         val now = System.currentTimeMillis()
         if (now - lastBusyLogAt > 2_000L) {
-            Log.d(TAG, "microphone acquisition rejected: owner=$owner requester=$requester")
+            Log.d(TAG, "AUDIO_OWNER_REJECTED timestamp=$now currentOwner=$owner requester=$requester reason=busy")
             lastBusyLogAt = now
         }
         return false
@@ -47,15 +46,17 @@ object AuraAudioCoordinator {
     @Synchronized
     fun release(requester: AuraAudioOwner) {
         if (owner == requester) {
-            Log.d(TAG, "audio owner changed: $requester -> NONE")
+            Log.d(TAG, "AUDIO_OWNER_CHANGED timestamp=${System.currentTimeMillis()} previousOwner=$requester newOwner=NONE reason=release")
             owner = AuraAudioOwner.NONE
+        } else if (requester != AuraAudioOwner.NONE) {
+            Log.d(TAG, "AUDIO_OWNER_RELEASE_IGNORED timestamp=${System.currentTimeMillis()} currentOwner=$owner requester=$requester reason=owner-mismatch")
         }
     }
 
     @Synchronized
     fun forceRelease() {
         if (owner != AuraAudioOwner.NONE) {
-            Log.d(TAG, "audio owner changed: $owner -> NONE")
+            Log.d(TAG, "AUDIO_OWNER_CHANGED timestamp=${System.currentTimeMillis()} previousOwner=$owner newOwner=NONE reason=forceRelease")
         }
         owner = AuraAudioOwner.NONE
     }
@@ -66,7 +67,7 @@ object AuraAudioCoordinator {
     @Synchronized
     fun setHotwordState(state: AuraHotwordState) {
         if (hotwordState != state) {
-            Log.d("AuraHotword", "hotword state: $hotwordState -> $state")
+            Log.d("AuraHotword", "AUDIO_STATE_CHANGED timestamp=${System.currentTimeMillis()} previousState=$hotwordState newState=$state owner=$owner")
             hotwordState = state
         }
     }

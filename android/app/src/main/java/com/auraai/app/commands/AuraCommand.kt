@@ -136,6 +136,8 @@ sealed interface AuraCommand {
 
     data object CurrentDate : AuraCommand
 
+    data object PhoneHealthReport : AuraCommand
+
     data class Clarify(
         val message: String
     ) : AuraCommand

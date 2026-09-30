@@ -21,6 +21,8 @@ class CommandRouter {
 
             isCurrentDateCommand(command) -> AuraCommand.CurrentDate
 
+            isPhoneDoctorCommand(command) -> AuraCommand.PhoneHealthReport
+
             isNoteAddCommand(command) -> parseAddNoteCommand(command)
 
             command in setOf("show my notes", "show notes", "read my notes", "list my notes") -> AuraCommand.ShowNotes
@@ -269,6 +271,23 @@ class CommandRouter {
             "what day is it",
             "what's the date",
             "whats the date"
+        )
+    }
+
+    private fun isPhoneDoctorCommand(command: String): Boolean {
+        return command in setOf(
+            "what is wrong with my phone",
+            "what's wrong with my phone",
+            "whats wrong with my phone",
+            "how is my phone doing",
+            "why is my phone slow",
+            "how much storage do i have",
+            "how much memory is being used",
+            "what's my battery level",
+            "whats my battery level",
+            "is my phone connected to the internet",
+            "give me a phone health report",
+            "phone health report"
         )
     }
 

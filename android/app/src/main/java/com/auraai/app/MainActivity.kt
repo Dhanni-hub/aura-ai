@@ -43,7 +43,9 @@ import com.auraai.app.tools.contacts.DirectContactTool
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.messages.SmsTool
 import com.auraai.app.tools.notes.NotesTool
+import com.auraai.app.tools.phone.PhoneDoctorTool
 import com.auraai.app.tools.reminders.ReminderTool
+import com.auraai.app.tools.speech.SpeechRequestResult
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.settings.AuraPreferences
@@ -59,6 +61,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
@@ -82,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var smsTool: SmsTool
     private lateinit var reminderTool: ReminderTool
     private lateinit var notesTool: NotesTool
+    private lateinit var phoneDoctorTool: PhoneDoctorTool
     private lateinit var speechTool: SpeechTool
     private lateinit var voiceInputTool: VoiceInputTool
 
@@ -113,6 +117,7 @@ class MainActivity : AppCompatActivity() {
     private var isHotwordEnabled = false
     private var voiceActivationMode = VoiceActivationMode.TAP_TO_TALK
     private var isHotwordTriggered = false
+    private var activationUtteranceId: String? = null
     private var lastUserInteractionAtMillis = 0L
     private var pendingScreenReadRemainder: String? = null
     private val settingsPrefs by lazy { AuraPreferences.prefs(this) }
@@ -123,10 +128,7 @@ class MainActivity : AppCompatActivity() {
                 Log.d("AuraUsage", "Screen off: pausing hotword detection")
                 voiceInputTool.stopListening()
             } else if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                Log.d("AuraUsage", "Screen on: re-arming hotword detection")
-                if (canRunHotword()) {
-                    voiceInputTool.startHotwordListening()
-                }
+                requestHotwordRearm("screen-on")
             }
         }
     }
@@ -286,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         smsTool = SmsTool(this)
         reminderTool = ReminderTool(this)
         notesTool = NotesTool(this)
+        phoneDoctorTool = PhoneDoctorTool(this, screenTimeTool)
 
         speechTool = SpeechTool(
             context = this,
@@ -304,23 +307,51 @@ class MainActivity : AppCompatActivity() {
                     scheduleAutomaticListening()
                 }
             },
-            onSpeechStarted = {
+            onSpeechStarted = { utteranceId ->
                 runOnUiThread {
+                    if (isDestroyedForAura) return@runOnUiThread
                     AuraAudioCoordinator.setHotwordState(
-                        if (isHotwordTriggered) AuraHotwordState.SPEAKING_ACTIVATION else AuraHotwordState.SPEAKING_RESPONSE
+                        if (activationUtteranceId == utteranceId) AuraHotwordState.SPEAKING_ACTIVATION else AuraHotwordState.SPEAKING_RESPONSE
                     )
                     auraScreen.updateVoiceInputButton(VoiceInputState.SPEAKING)
                 }
             },
-            onSpeechFinished = {
+            onSpeechFinished = { utteranceId, completed ->
                 runOnUiThread {
+                    if (isDestroyedForAura) return@runOnUiThread
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
-                    if (isHotwordTriggered) {
-                        isHotwordTriggered = false
+                    if (activationUtteranceId == utteranceId && isHotwordTriggered && completed &&
+                        AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_ACTIVATION &&
+                        AuraAudioCoordinator.currentOwner() == AuraAudioOwner.NONE
+                    ) {
+                        Log.d("AuraVoice", "Activation speech completed utterance=$utteranceId")
+                        activationUtteranceId = null
                         startVoiceInput(AuraAudioOwner.COMMAND)
-                    } else if (canRunHotword()) {
-                        AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
-                        voiceInputTool.startHotwordListening()
+                    } else if (activationUtteranceId == utteranceId && isHotwordTriggered) {
+                        Log.d("AuraVoice", "Activation speech ended without successful completion utterance=$utteranceId")
+                        activationUtteranceId = null
+                        isHotwordTriggered = false
+                        AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                    } else if (AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_RESPONSE) {
+                        if (completed) {
+                            AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                            requestHotwordRearm("response-tts-complete")
+                        } else {
+                            AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                        }
+                    }
+                }
+            },
+            onSpeechError = { utteranceId, errorCode ->
+                runOnUiThread {
+                    if (!isDestroyedForAura && activationUtteranceId == utteranceId && isHotwordTriggered) {
+                        Log.d("AuraVoice", "Activation speech failed utterance=$utteranceId code=$errorCode")
+                        activationUtteranceId = null
+                        isHotwordTriggered = false
+                        AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                        auraScreen.showStatus("I couldn't finish the listening prompt. Try again.")
+                    } else if (!isDestroyedForAura && AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_RESPONSE) {
+                        AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
                     }
                 }
             }
@@ -350,11 +381,16 @@ class MainActivity : AppCompatActivity() {
             },
             onHotwordDetected = {
                 runOnUiThread {
-                    if (!canRunHotword() || isHotwordTriggered) return@runOnUiThread
-                    Log.d("AuraVoice", "Hotword detected")
+                    if (!canAcceptHotwordDetection()) return@runOnUiThread
+                    Log.d("AuraVoice", "HOTWORD_DETECTED owner=${AuraAudioCoordinator.currentOwner()} state=${AuraAudioCoordinator.currentHotwordState()}")
                     markUserInteraction()
                     isHotwordTriggered = true
-                    speechTool.speak("I'm listening.")
+                    speakActivationPrompt()
+                }
+            },
+            onHotwordIdle = { reason ->
+                runOnUiThread {
+                    requestHotwordRearm("hotword-idle-$reason")
                 }
             },
             isHotwordEnabled = { isHotwordEnabled }
@@ -398,11 +434,11 @@ class MainActivity : AppCompatActivity() {
         speechTool.setMuted(settingsPrefs.getBoolean(AuraPreferences.KEY_SPEECH_MUTED, false))
         auraScreen.setTapToTalkVisible(voiceActivationMode == VoiceActivationMode.TAP_TO_TALK)
 
-        if (!canRunHotword()) {
+        if (!canRunHotwordMode()) {
             Log.d("AuraVoice", "Hotword disabled or mode is Tap to Talk - stopping listener")
             voiceInputTool.cancelCurrentRecognition()
             AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
-        } else {
+        } else if (AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.DISABLED) {
             AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
         }
 
@@ -419,9 +455,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         applySettingsPreferences()
-        if (canRunHotword()) {
-            voiceInputTool.startHotwordListening()
-        }
+        requestHotwordRearm("activity-resume")
     }
 
     override fun onPause() {
@@ -452,7 +486,7 @@ class MainActivity : AppCompatActivity() {
         isHotwordEnabled = enabled
         if (enabled) {
             voiceActivationMode = VoiceActivationMode.HOTWORD
-            voiceInputTool.startHotwordListening()
+            requestHotwordRearm("hotword-toggle-on")
         } else {
             voiceActivationMode = VoiceActivationMode.TAP_TO_TALK
             voiceInputTool.stopListening()
@@ -481,16 +515,76 @@ class MainActivity : AppCompatActivity() {
 
     private fun startVoiceInput(owner: AuraAudioOwner) {
         shouldAutoListen = false
+        if (owner == AuraAudioOwner.COMMAND && isHotwordTriggered) {
+            Log.d("AuraVoice", "COMMAND_RECOGNITION_REQUESTED_FROM_HOTWORD owner=${AuraAudioCoordinator.currentOwner()} state=${AuraAudioCoordinator.currentHotwordState()}")
+            isHotwordTriggered = false
+            activationUtteranceId = null
+        }
         speechTool.stop()
         voiceInputTool.startListening(owner)
     }
 
+    private fun speakActivationPrompt() {
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.SPEAKING_ACTIVATION)
+        val utteranceId = "activation-${UUID.randomUUID()}"
+        activationUtteranceId = utteranceId
+        val request = speechTool.speakForResult(
+            message = "I'm listening.",
+            utteranceIdOverride = utteranceId
+        )
+        if (request.result == SpeechRequestResult.QUEUED && request.utteranceId != null) {
+            Log.d("AuraVoice", "TTS_ACTIVATION_QUEUED utterance=${request.utteranceId}")
+            return
+        }
+
+        activationUtteranceId = null
+        isHotwordTriggered = false
+        Log.d("AuraVoice", "TTS_ACTIVATION_NOT_QUEUED result=${request.result}; command recognition not started")
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+        auraScreen.showStatus("I couldn't start the listening prompt. Try again.")
+    }
+
     private fun canRunHotword(): Boolean {
+        return canRunHotwordRearm()
+    }
+
+    private fun canRunHotwordMode(): Boolean {
         return voiceActivationMode == VoiceActivationMode.HOTWORD &&
             isHotwordEnabled &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
-            voiceDialogueState == VoiceDialogueState.None &&
-            !isHotwordTriggered
+            voiceDialogueState == VoiceDialogueState.None
+    }
+
+    private fun canRunHotwordRearm(): Boolean {
+        val state = AuraAudioCoordinator.currentHotwordState()
+        return canRunHotwordMode() &&
+            !isHotwordTriggered &&
+            activationUtteranceId == null &&
+            state == AuraHotwordState.IDLE
+    }
+
+    private fun canAcceptHotwordDetection(): Boolean {
+        val state = AuraAudioCoordinator.currentHotwordState()
+        return canRunHotwordMode() &&
+            !isHotwordTriggered &&
+            activationUtteranceId == null &&
+            state == AuraHotwordState.HOTWORD_DETECTED
+    }
+
+    private fun requestHotwordRearm(reason: String) {
+        val state = AuraAudioCoordinator.currentHotwordState()
+        val owner = AuraAudioCoordinator.currentOwner()
+        Log.d("AuraVoice", "HOTWORD_REARM_REQUEST reason=$reason owner=$owner state=$state triggered=$isHotwordTriggered activationUtterance=${activationUtteranceId != null}")
+        if (!canRunHotwordMode()) {
+            Log.d("AuraVoice", "HOTWORD_REARM_SKIPPED_STATE reason=$reason owner=$owner state=$state mode=false")
+            return
+        }
+        if (state != AuraHotwordState.IDLE || isHotwordTriggered || activationUtteranceId != null) {
+            Log.d("AuraVoice", "HOTWORD_REARM_SKIPPED_STATE reason=$reason owner=$owner state=$state")
+            return
+        }
+        Log.d("AuraVoice", "HOTWORD_REARM_STARTED reason=$reason owner=$owner state=$state")
+        voiceInputTool.startHotwordListening()
     }
 
     private fun scheduleAutomaticListening() {
@@ -1191,6 +1285,10 @@ class MainActivity : AppCompatActivity() {
                 AuraCommand.CurrentDate -> {
                     auraScreen.clearCommandInput()
                     reportCurrentDate()
+                }
+                AuraCommand.PhoneHealthReport -> {
+                    auraScreen.clearCommandInput()
+                    reportPhoneHealth()
                 }
                 is AuraCommand.Clarify -> {
                     auraScreen.clearCommandInput()
@@ -2314,6 +2412,23 @@ class MainActivity : AppCompatActivity() {
         renderState(AssistantUiState.Success("Today is $date."))
     }
 
+    private fun reportPhoneHealth() {
+        Thread {
+            val report = runCatching { phoneDoctorTool.buildReport() }
+                .getOrElse {
+                    Log.e("AuraPhoneDoctor", "Phone health report failed", it)
+                    null
+                }
+            runOnUiThread {
+                if (report == null) {
+                    renderState(AssistantUiState.Error("I couldn't check the phone health right now."))
+                } else {
+                    renderState(AssistantUiState.Success(report.details))
+                }
+            }
+        }.start()
+    }
+
     private fun formatElapsed(elapsedMillis: Long): String {
         val totalSeconds = TimeUnit.MILLISECONDS.toSeconds(elapsedMillis).coerceAtLeast(0)
         val minutes = totalSeconds / 60
@@ -2437,7 +2552,7 @@ class MainActivity : AppCompatActivity() {
 
         // Always try to re-arm hotword when in Idle state
         if (state is AssistantUiState.Idle && canRunHotword()) {
-            voiceInputTool.startHotwordListening()
+            requestHotwordRearm("render-idle")
         }
     }
 
