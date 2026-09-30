@@ -65,14 +65,14 @@ class ReminderParser {
             Regex("\\b\\d{1,2}:\\d{2}\\b")
         )
 
-        return patterns
+        val matches = patterns
             .asSequence()
-            .mapNotNull { pattern ->
-                pattern.find(content)
+            .flatMap { pattern ->
+                pattern.findAll(content)
             }
-            .minByOrNull { match ->
-                match.range.first
-            }
+            .distinctBy { it.range }
+            .toList()
+        return matches.singleOrNull()
     }
 
     private fun parseTime(timeText: String): LocalTime? {

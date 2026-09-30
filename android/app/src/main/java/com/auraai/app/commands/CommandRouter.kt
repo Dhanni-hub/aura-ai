@@ -7,6 +7,8 @@ class CommandRouter {
 
     private val reminderParser = ReminderParser()
 
+    fun parseIntent(input: String): ParsedIntent = ParsedIntent.fromCommand(route(input))
+
     fun route(input: String): AuraCommand {
         val command = normalizeInput(input)
 
@@ -380,6 +382,7 @@ class CommandRouter {
             .replace(Regex("[^a-z0-9+:/?&=#%._'\\s-]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+            .replace(Regex("[.!?]+$"), "")
     }
 
     private fun isRadioCommand(command: String): Boolean {
@@ -693,10 +696,10 @@ class CommandRouter {
 
         val phoneNumber = normalizePhoneNumber(target)
 
-        return if (phoneNumber != null) {
-            AuraCommand.CallNumber(phoneNumber)
-        } else {
-            AuraCommand.CallContact(target)
+        return when {
+            phoneNumber != null -> AuraCommand.CallNumber(phoneNumber)
+            target.any(Char::isDigit) -> AuraCommand.Unsupported
+            else -> AuraCommand.CallContact(target)
         }
     }
 
@@ -822,7 +825,7 @@ class CommandRouter {
             character.isDigit()
         }
 
-        if (digits.length !in 7..15) {
+        if (digits.length !in 7..15 || !trimmed.matches(Regex("[+0-9(). \\-]+"))) {
             return null
         }
 

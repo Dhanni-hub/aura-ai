@@ -22,10 +22,13 @@ import com.auraai.app.assistant.VoiceDialogueState
 import com.auraai.app.commands.AlarmTime
 import com.auraai.app.commands.AuraCommand
 import com.auraai.app.commands.CommandRouter
+import com.auraai.app.commands.CandidateResolution
+import com.auraai.app.commands.candidateResolution
 import com.auraai.app.commands.ReminderRequest
 import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.tools.ToolResult
+import com.auraai.app.tools.AuraToolContracts
 import com.auraai.app.tools.SystemIntentTool
 import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
@@ -98,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingContactChoices: List<ContactMatch> = emptyList()
     private var pendingAppChoices: List<LaunchableApp> = emptyList()
     private var pendingManagedApp: LaunchableApp? = null
+    private var pendingUsageLimitMinutes: Int? = null
+    private var pendingUsageLimitApp: LaunchableApp? = null
     private var pendingMessagePhoneNumber: String? = null
     private var pendingMessageContactName: String? = null
     private var pendingMessageText: String? = null
@@ -1120,6 +1125,8 @@ class MainActivity : AppCompatActivity() {
         pendingContactName = null
         pendingContactDisplayName = null
         pendingManagedApp = null
+        pendingUsageLimitMinutes = null
+        pendingUsageLimitApp = null
         pendingMessagePhoneNumber = null
         pendingMessageContactName = null
         pendingMessageText = null
@@ -1132,8 +1139,33 @@ class MainActivity : AppCompatActivity() {
         directContactCreationInProgress = false
         clearVoiceDialogue()
 
+        val parsedIntent = commandRouter.parseIntent(input)
+        Log.d(
+            "AuraIntent",
+            "PARSED intentType=${parsedIntent.intentType} confidence=${parsedIntent.confidence} risk=${parsedIntent.riskLevel} confirmation=${parsedIntent.requiresConfirmation} clarification=${parsedIntent.clarificationReason != null} error=${parsedIntent.errorReason != null}"
+        )
+
+        val contractError = AuraToolContracts.validateIntent(parsedIntent.intentType, parsedIntent.parameters)
+        if (contractError != null) {
+            Log.e("AuraIntent", "TOOL_ARGUMENT_REJECTED intentType=${parsedIntent.intentType} reason=$contractError")
+            renderState(AssistantUiState.Error("I could not validate that command. Please rephrase it."))
+            checkUsageLimits()
+            return
+        }
+
+        if (parsedIntent.confidence < 0.4f) {
+            handleUnsupportedCommand(input)
+            checkUsageLimits()
+            return
+        }
+        if (parsedIntent.confidence < 0.75f && parsedIntent.clarificationReason == null) {
+            renderState(AssistantUiState.Error("I am not sure what you want me to do. Please clarify or rephrase."))
+            checkUsageLimits()
+            return
+        }
+
         try {
-            when (val command = commandRouter.route(input)) {
+            when (val command = parsedIntent.command ?: AuraCommand.Unsupported) {
                 is AuraCommand.ReadScreen -> {
                     auraScreen.clearCommandInput()
                     handleReadScreenCommand(command.mode)
@@ -1276,7 +1308,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 AuraCommand.ClearNotes -> {
                     auraScreen.clearCommandInput()
-                    clearNotes()
+                    requestClearNotesConfirmation()
                 }
                 AuraCommand.CurrentTime -> {
                     auraScreen.clearCommandInput()
@@ -1489,16 +1521,16 @@ class MainActivity : AppCompatActivity() {
     private fun findContactToCall(contactName: String) {
         renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
         val matches = contactLookupTool.findPhoneContacts(contactName)
-        if (matches.isEmpty()) {
-            renderState(AssistantUiState.Error("I could not find a phone contact named $contactName."))
-        } else if (matches.size == 1) {
-            selectContactForCall(matches.first())
-        } else {
-            pendingContactChoices = matches
-            val prompt = buildContactChoicePrompt(matches, "call")
-            voiceDialogueState = VoiceDialogueState.AwaitingContactChoice(prompt, matches.size)
-            auraScreen.showContactChoices(matches)
-            renderDialoguePrompt(prompt)
+        when (candidateResolution(matches.size)) {
+            CandidateResolution.NO_MATCH -> renderState(AssistantUiState.Error("I could not find a phone contact named $contactName."))
+            CandidateResolution.UNIQUE_MATCH -> selectContactForCall(matches.single())
+            CandidateResolution.AMBIGUOUS -> {
+                pendingContactChoices = matches
+                val prompt = buildContactChoicePrompt(matches, "call")
+                voiceDialogueState = VoiceDialogueState.AwaitingContactChoice(prompt, matches.size)
+                auraScreen.showContactChoices(matches)
+                renderDialoguePrompt(prompt)
+            }
         }
     }
 
@@ -1574,14 +1606,14 @@ class MainActivity : AppCompatActivity() {
         }
         renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
         val matches = contactLookupTool.findPhoneContacts(contactName)
-        when {
-            matches.isEmpty() -> {
+        when (candidateResolution(matches.size)) {
+            CandidateResolution.NO_MATCH -> {
                 clearPendingMessage()
                 renderState(AssistantUiState.Error("I could not find a phone contact named $contactName. Opening the SMS draft flow instead."))
                 startGuidedMessage()
             }
-            matches.size == 1 -> selectContactForSms(matches.first(), message)
-            else -> {
+            CandidateResolution.UNIQUE_MATCH -> selectContactForSms(matches.single(), message)
+            CandidateResolution.AMBIGUOUS -> {
                 pendingMessageContactChoices = matches
                 val prompt = buildContactChoicePrompt(matches, "message")
                 voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
@@ -1599,17 +1631,19 @@ class MainActivity : AppCompatActivity() {
         }
         renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
         val matches = contactLookupTool.findPhoneContacts(contactName)
-        if (matches.isEmpty()) {
-            clearPendingMessage()
-            renderState(AssistantUiState.Error("I could not find a phone contact named $contactName."))
-        } else if (matches.size == 1) {
-            selectContactForMessage(matches.first())
-        } else {
-            pendingMessageContactChoices = matches
-            val prompt = buildContactChoicePrompt(matches, "message")
-            voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
-            auraScreen.showContactChoices(matches)
-            renderDialoguePrompt(prompt)
+        when (candidateResolution(matches.size)) {
+            CandidateResolution.NO_MATCH -> {
+                clearPendingMessage()
+                renderState(AssistantUiState.Error("I could not find a phone contact named $contactName."))
+            }
+            CandidateResolution.UNIQUE_MATCH -> selectContactForMessage(matches.single())
+            CandidateResolution.AMBIGUOUS -> {
+                pendingMessageContactChoices = matches
+                val prompt = buildContactChoicePrompt(matches, "message")
+                voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
+                auraScreen.showContactChoices(matches)
+                renderDialoguePrompt(prompt)
+            }
         }
     }
 
@@ -1621,21 +1655,25 @@ class MainActivity : AppCompatActivity() {
         }
         renderState(AssistantUiState.Processing("Looking for $contactName in your contacts..."))
         val matches = contactLookupTool.findPhoneContacts(contactName)
-        if (matches.isEmpty()) {
-            val prompt = "I could not find a phone contact named $contactName. Who should I message?"
-            voiceDialogueState = VoiceDialogueState.AwaitingMessageRecipient(prompt)
-            renderDialoguePrompt(prompt)
-        } else if (matches.size == 1) {
-            val match = matches.first()
-            pendingMessagePhoneNumber = match.phoneNumber
-            pendingMessageContactName = match.displayName
-            askForMessageBody(match.displayName)
-        } else {
-            pendingMessageContactChoices = matches
-            val prompt = buildContactChoicePrompt(matches, "message")
-            voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
-            auraScreen.showContactChoices(matches)
-            renderDialoguePrompt(prompt)
+        when (candidateResolution(matches.size)) {
+            CandidateResolution.NO_MATCH -> {
+                val prompt = "I could not find a phone contact named $contactName. Who should I message?"
+                voiceDialogueState = VoiceDialogueState.AwaitingMessageRecipient(prompt)
+                renderDialoguePrompt(prompt)
+            }
+            CandidateResolution.UNIQUE_MATCH -> {
+                val match = matches.single()
+                pendingMessagePhoneNumber = match.phoneNumber
+                pendingMessageContactName = match.displayName
+                askForMessageBody(match.displayName)
+            }
+            CandidateResolution.AMBIGUOUS -> {
+                pendingMessageContactChoices = matches
+                val prompt = buildContactChoicePrompt(matches, "message")
+                voiceDialogueState = VoiceDialogueState.AwaitingMessageContactChoice(prompt, matches.size)
+                auraScreen.showContactChoices(matches)
+                renderDialoguePrompt(prompt)
+            }
         }
     }
 
@@ -2139,7 +2177,6 @@ class MainActivity : AppCompatActivity() {
         }
         val exact = matches.firstOrNull { normalizeAppName(it.label) == normalizeAppName(query) }
         if (exact != null) openSelectedLaunchableApp(exact)
-        else if (matches.size == 1) openSelectedLaunchableApp(matches.first())
         else showAppChoices(matches, "open")
     }
 
@@ -2155,7 +2192,13 @@ class MainActivity : AppCompatActivity() {
         auraScreen.hideAppChoices()
         pendingAppChoices = emptyList()
         clearVoiceDialogue()
-        openSelectedLaunchableApp(app)
+        val usageLimitMinutes = pendingUsageLimitMinutes
+        pendingUsageLimitMinutes = null
+        if (usageLimitMinutes != null) {
+            requestUsageLimitConfirmation(app, usageLimitMinutes)
+        } else {
+            openSelectedLaunchableApp(app)
+        }
     }
 
     private fun openSelectedLaunchableApp(app: LaunchableApp) {
@@ -2300,29 +2343,54 @@ class MainActivity : AppCompatActivity() {
         }
 
         val apps = appLaunchTool.findLaunchableApps(query.appName)
-        if (apps.isEmpty()) {
-            renderState(AssistantUiState.Error("I could not find an installed app named ${query.appName}."))
-            return
+        when (candidateResolution(apps.size)) {
+            CandidateResolution.NO_MATCH -> {
+                renderState(AssistantUiState.Error("I could not find an installed app named ${query.appName}."))
+                return
+            }
+            CandidateResolution.UNIQUE_MATCH -> requestUsageLimitConfirmation(apps.single(), query.thresholdMinutes)
+            CandidateResolution.AMBIGUOUS -> {
+                pendingUsageLimitMinutes = query.thresholdMinutes
+                showAppChoices(apps, "set a usage limit for")
+            }
         }
+    }
 
-        val chosen = apps.first()
+    private fun requestUsageLimitConfirmation(app: LaunchableApp, thresholdMinutes: Int) {
+        pendingUsageLimitApp = app
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Set usage limit?")
+            .setMessage("Limit ${app.label} to $thresholdMinutes minutes today?")
+            .setNegativeButton("Cancel") { dialog, _ ->
+                pendingUsageLimitApp = null
+                dialog.dismiss()
+            }
+            .setPositiveButton("Set limit") { _, _ ->
+                val confirmedApp = pendingUsageLimitApp
+                pendingUsageLimitApp = null
+                if (confirmedApp != null) saveUsageLimitForApp(confirmedApp, thresholdMinutes)
+            }
+            .setOnCancelListener { pendingUsageLimitApp = null }
+            .show()
+    }
+
+    private fun saveUsageLimitForApp(chosen: LaunchableApp, thresholdMinutes: Int) {
         val todayStr = LocalDate.now().toString()
         val rule = UsageLimitRule(
             packageName = chosen.packageName,
             appLabel = chosen.label,
-            thresholdMinutes = query.thresholdMinutes,
+            thresholdMinutes = thresholdMinutes,
             date = todayStr,
             remindedFlag = false
         )
         usageLimitTool.saveRule(rule)
 
-        val qualifier = if (apps.size > 1) " (most likely match)" else ""
         val nudgeState = if (usageLimitTool.isFocusModeActive(minutesSinceMidnight())) {
             "I will remind you if you exceed it while focus mode is active."
         } else {
             "Focus mode is off right now, so nudges are paused until you turn focus mode on."
         }
-        renderState(AssistantUiState.Success("I've set a limit of ${query.thresholdMinutes} minutes for ${chosen.label}$qualifier today. $nudgeState"))
+        renderState(AssistantUiState.Success("I've set a limit of $thresholdMinutes minutes for ${chosen.label} today. $nudgeState"))
         
         checkUsageLimits()
     }
@@ -2400,6 +2468,15 @@ class MainActivity : AppCompatActivity() {
     private fun clearNotes() {
         notesTool.clear()
         renderState(AssistantUiState.Success("Notes cleared."))
+    }
+
+    private fun requestClearNotesConfirmation() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Clear notes?")
+            .setMessage("This will delete all saved notes.")
+            .setNegativeButton("Cancel") { dialog, _ -> dialog.dismiss() }
+            .setPositiveButton("Clear") { _, _ -> clearNotes() }
+            .show()
     }
 
     private fun reportCurrentTime() {
