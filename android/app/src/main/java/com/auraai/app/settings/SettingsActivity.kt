@@ -5,6 +5,7 @@ import android.app.AppOpsManager
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -19,6 +20,7 @@ import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -28,8 +30,10 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.auraai.app.accessibility.AuraAccessibilityService
+import com.auraai.app.R
 import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.service.AuraOverlayService
 import com.auraai.app.tools.apps.ScreenTimeTool
@@ -40,10 +44,22 @@ import java.util.Locale
 
 class SettingsActivity : AppCompatActivity() {
 
-    private val primaryColor = Color.rgb(108, 77, 255)
-    private val backgroundColor = Color.WHITE
-    private val surfaceColor = Color.rgb(245, 246, 250)
-    private val textColor = Color.rgb(30, 30, 30)
+    private val isDarkMode: Boolean
+        get() = when (AuraPreferences.getTheme(this)) {
+            AuraTheme.DARK -> true
+            AuraTheme.LIGHT -> false
+            AuraTheme.SYSTEM -> (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+    private val primaryColor: Int
+        get() = if (isDarkMode) Color.WHITE else Color.rgb(80, 79, 190)
+    private val backgroundColor: Int
+        get() = if (isDarkMode) Color.BLACK else Color.rgb(237, 242, 250)
+    private val surfaceColor: Int
+        get() = if (isDarkMode) Color.TRANSPARENT else Color.argb(180, 255, 255, 255)
+    private val textColor: Int
+        get() = if (isDarkMode) Color.WHITE else Color.rgb(31, 34, 49)
+    private val mutedTextColor: Int
+        get() = if (isDarkMode) Color.WHITE else Color.rgb(91, 96, 116)
 
     private lateinit var usageLimitTool: UsageLimitTool
     private lateinit var screenTimeTool: ScreenTimeTool
@@ -67,6 +83,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        when (AuraPreferences.getTheme(this)) {
+            AuraTheme.LIGHT -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+            AuraTheme.DARK -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+            AuraTheme.SYSTEM -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        }
         super.onCreate(savedInstanceState)
 
         usageLimitTool = UsageLimitTool(this)
@@ -82,6 +103,12 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         content.addView(header())
+
+        content.addView(sectionLabel("Assistant"))
+
+        content.addView(appearanceCard())
+
+        content.addView(sectionLabel("Voice"))
 
         content.addView(voiceActivationModeRow())
 
@@ -122,7 +149,8 @@ class SettingsActivity : AppCompatActivity() {
             title = "Enable screen reader",
             subtitle = "Use Accessibility to read the current screen aloud.",
             statusView = accessibilityStatus,
-            buttonText = "Open Accessibility",
+            buttonIcon = R.drawable.ic_open,
+            buttonDescription = "Open Accessibility",
             onClick = { openAccessibilitySettings() }
         ))
 
@@ -131,14 +159,34 @@ class SettingsActivity : AppCompatActivity() {
             title = "Usage access",
             subtitle = "Required for screen-time summaries, reports, limits, and focus nudges.",
             statusView = usageAccessStatus,
-            buttonText = "Open Usage Access",
+            buttonIcon = R.drawable.ic_open,
+            buttonDescription = "Open Usage Access",
             onClick = { openUsageAccessSettings() }
         ))
 
         content.addView(screenReaderModeRow())
         content.addView(focusModeRow())
+
+        content.addView(sectionLabel("Memory"))
         content.addView(memoryManagementCard())
+
+        content.addView(sectionLabel("Permissions"))
         content.addView(permissionNotesRow())
+
+        content.addView(sectionLabel("Automations"))
+        content.addView(infoRow("Local routines", "Create, enable, disable, and run automations by voice. Automations stay on this device."))
+
+        content.addView(sectionLabel("Privacy"))
+        content.addView(infoRow("On-device by default", "Aura's memories and automations are stored locally. Commands only request permissions when needed."))
+
+        content.addView(sectionLabel("Offline"))
+        content.addView(infoRow("Offline-ready", "Core commands, memories, automations, and the Aura interface remain available without a network connection."))
+
+        content.addView(sectionLabel("Notifications"))
+        content.addView(infoRow("Quiet by design", "Aura uses in-context status and voice feedback instead of adding notification clutter."))
+
+        content.addView(sectionLabel("Security"))
+        content.addView(infoRow("Confirmation required", "Sensitive actions ask for confirmation before they run."))
 
         setContentView(
             ScrollView(this).apply {
@@ -173,14 +221,7 @@ class SettingsActivity : AppCompatActivity() {
             }
             addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
 
-            val done = Button(this@SettingsActivity).apply {
-                text = "Done"
-                isAllCaps = false
-                setTextColor(Color.WHITE)
-                background = rounded(primaryColor)
-                setOnClickListener { finish() }
-            }
-            addView(done, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(iconButton(R.drawable.ic_check, "Close Settings") { finish() })
         }
     }
 
@@ -194,7 +235,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = "Choose one microphone entry point. Aura will not run both at once."
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(0, dp(4), 0, dp(8))
             })
 
@@ -226,6 +267,97 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun appearanceCard(): View {
+        return card().apply {
+            addView(titleText("Appearance"))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Shape Aura's atmosphere and reading comfort."
+                textSize = 13f
+                setTextColor(mutedTextColor)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Theme"
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(textColor)
+            })
+            addView(choiceGroup(
+                labels = listOf("Light", "Dark", "System Default"),
+                selected = when (AuraPreferences.getTheme(this@SettingsActivity)) {
+                    AuraTheme.LIGHT -> 0
+                    AuraTheme.DARK -> 1
+                    AuraTheme.SYSTEM -> 2
+                },
+                onSelected = { index ->
+                    val theme = listOf(AuraTheme.LIGHT, AuraTheme.DARK, AuraTheme.SYSTEM)[index]
+                    AuraPreferences.setTheme(this@SettingsActivity, theme)
+                    recreate()
+                }
+            ))
+            addView(TextView(this@SettingsActivity).apply {
+                text = "Text size"
+                textSize = 14f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(textColor)
+                setPadding(0, dp(12), 0, 0)
+            })
+            addView(choiceGroup(
+                labels = listOf("Small", "Default", "Large"),
+                selected = when (AuraPreferences.getTextSize(this@SettingsActivity)) {
+                    AuraTextSize.SMALL -> 0
+                    AuraTextSize.DEFAULT -> 1
+                    AuraTextSize.LARGE -> 2
+                },
+                onSelected = { index ->
+                    AuraPreferences.setTextSize(this@SettingsActivity, listOf(AuraTextSize.SMALL, AuraTextSize.DEFAULT, AuraTextSize.LARGE)[index])
+                }
+            ))
+        }
+    }
+
+    private fun sectionLabel(value: String): TextView {
+        return TextView(this).apply {
+            text = value.uppercase(Locale.US)
+            textSize = 12f
+            letterSpacing = 0.12f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(primaryColor)
+            setPadding(dp(4), dp(18), dp(4), dp(4))
+        }
+    }
+
+    private fun infoRow(title: String, subtitle: String): View {
+        return card().apply {
+            addView(titleText(title))
+            addView(TextView(this@SettingsActivity).apply {
+                text = subtitle
+                textSize = 13f
+                setTextColor(mutedTextColor)
+                setPadding(0, dp(4), 0, 0)
+            })
+        }
+    }
+
+    private fun choiceGroup(labels: List<String>, selected: Int, onSelected: (Int) -> Unit): RadioGroup {
+        return RadioGroup(this).apply {
+            orientation = RadioGroup.VERTICAL
+            labels.forEachIndexed { index, label ->
+                addView(RadioButton(this@SettingsActivity).apply {
+                    id = View.generateViewId()
+                    text = label
+                    textSize = 15f
+                    setTextColor(textColor)
+                    setPadding(0, dp(4), 0, dp(4))
+                })
+            }
+            check(getChildAt(selected).id)
+            setOnCheckedChangeListener { group, checkedId ->
+                onSelected((0 until group.childCount).firstOrNull { group.getChildAt(it).id == checkedId } ?: selected)
+            }
+        }
+    }
+
     private fun switchRow(
         title: String,
         subtitle: String,
@@ -250,7 +382,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = subtitle
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(dp(16), dp(4), dp(16), dp(10))
             })
         }
@@ -262,7 +394,8 @@ class SettingsActivity : AppCompatActivity() {
         title: String,
         subtitle: String,
         statusView: TextView,
-        buttonText: String,
+        buttonIcon: Int,
+        buttonDescription: String,
         onClick: () -> Unit
     ): View {
         return card().apply {
@@ -270,17 +403,12 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = subtitle
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(0, dp(4), 0, dp(8))
             })
             addView(statusView)
-            addView(Button(this@SettingsActivity).apply {
-                text = buttonText
-                isAllCaps = false
-                setTextColor(Color.WHITE)
-                background = rounded(primaryColor)
-                setOnClickListener { onClick() }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            addView(iconButton(buttonIcon, buttonDescription, onClick), LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                gravity = Gravity.END
                 topMargin = dp(10)
             })
         }
@@ -296,7 +424,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = "Used when you say a general screen-read command."
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(0, dp(4), 0, dp(8))
             })
 
@@ -323,14 +451,16 @@ class SettingsActivity : AppCompatActivity() {
             hint = "09:00"
             setSingleLine(true)
             setText(settings.startMinutes?.let { formatMinutes(it) }.orEmpty())
-            background = rounded(Color.WHITE)
+            background = rounded(if (isDarkMode) Color.BLACK else Color.WHITE)
+            setTextColor(textColor)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
         val endInput = EditText(this).apply {
             hint = "17:00"
             setSingleLine(true)
             setText(settings.endMinutes?.let { formatMinutes(it) }.orEmpty())
-            background = rounded(Color.WHITE)
+            background = rounded(if (isDarkMode) Color.BLACK else Color.WHITE)
+            setTextColor(textColor)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
@@ -350,17 +480,12 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = "Optional daily window"
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(0, dp(8), 0, dp(6))
             })
             addView(startInput)
             addView(endInput, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            addView(Button(this@SettingsActivity).apply {
-                text = "Save Window"
-                isAllCaps = false
-                setTextColor(Color.WHITE)
-                background = rounded(primaryColor)
-                setOnClickListener {
+            addView(iconButton(R.drawable.ic_save, "Save focus window") {
                     val start = parseTime(startInput.text.toString())
                     val end = parseTime(endInput.text.toString())
                     if (start == null || end == null) {
@@ -370,8 +495,8 @@ class SettingsActivity : AppCompatActivity() {
                         focusModeSwitch.isChecked = true
                         Toast.makeText(this@SettingsActivity, "Focus window saved.", Toast.LENGTH_SHORT).show()
                     }
-                }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                }, LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                gravity = Gravity.END
                 topMargin = dp(10)
             })
         }
@@ -383,7 +508,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = "Calendar, SMS, contacts, phone, microphone, and camera permissions are requested only when a command needs them."
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(0, dp(4), 0, 0)
             })
         }
@@ -395,7 +520,7 @@ class SettingsActivity : AppCompatActivity() {
             addView(TextView(this@SettingsActivity).apply {
                 text = "Saved memories stay on this device and are separate from conversation history."
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(mutedTextColor)
                 setPadding(0, dp(4), 0, dp(8))
             })
             memorySwitch = Switch(this@SettingsActivity).apply {
@@ -406,21 +531,28 @@ class SettingsActivity : AppCompatActivity() {
                 setOnCheckedChangeListener { _, enabled -> AuraPreferences.setMemoryEnabled(this@SettingsActivity, enabled) }
             }
             addView(memorySwitch)
-            addView(memoryButton("View memories") { viewMemories() })
-            addView(memoryButton("Edit memory") { chooseMemory("Edit memory", ::editMemory) })
-            addView(memoryButton("Forget memory") { chooseMemory("Forget memory", ::confirmDeleteMemory) })
-            addView(memoryButton("Clear all memories") { confirmClearMemories() })
+            addView(memoryButton(R.drawable.ic_open, "View memories") { viewMemories() })
+            addView(memoryButton(R.drawable.ic_edit, "Edit memory") { chooseMemory("Edit memory", ::editMemory) })
+            addView(memoryButton(R.drawable.ic_delete, "Forget memory") { chooseMemory("Forget memory", ::confirmDeleteMemory) })
+            addView(memoryButton(R.drawable.ic_clear, "Clear all memories") { confirmClearMemories() })
         }
     }
 
-    private fun memoryButton(label: String, onClick: () -> Unit): Button = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(Color.WHITE)
-        background = rounded(primaryColor)
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+    private fun memoryButton(icon: Int, description: String, onClick: () -> Unit): ImageButton = iconButton(icon, description, onClick).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+            gravity = Gravity.END
             topMargin = dp(6)
+        }
+    }
+
+    private fun iconButton(icon: Int, description: String, onClick: () -> Unit): ImageButton {
+        return ImageButton(this).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(if (isDarkMode) Color.BLACK else Color.WHITE)
+            contentDescription = description
+            background = rounded(if (isDarkMode) Color.WHITE else primaryColor, 18f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setOnClickListener { onClick() }
         }
     }
 
@@ -517,7 +649,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun statusText(): TextView {
         return TextView(this).apply {
             textSize = 13f
-            setTextColor(Color.DKGRAY)
+            setTextColor(mutedTextColor)
         }
     }
 

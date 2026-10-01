@@ -12,6 +12,8 @@ object AuraPreferences {
     const val KEY_SPEECH_MUTED = "speech_muted"
     const val KEY_MEMORY_ENABLED = "memory_enabled"
     const val KEY_SCREEN_READER_MODE = "screen_reader_default_mode"
+    const val KEY_THEME = "theme"
+    const val KEY_TEXT_SIZE = "text_size"
     private const val KEY_HOTWORD_SAFETY_RESET_DONE = "hotword_safety_reset_done"
 
     fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -41,6 +43,22 @@ object AuraPreferences {
         prefs(context).edit().putBoolean(KEY_MEMORY_ENABLED, enabled).apply()
     }
 
+    fun getTheme(context: Context): AuraTheme = prefs(context).getString(KEY_THEME, AuraTheme.SYSTEM.name)
+        ?.let { saved -> runCatching { AuraTheme.valueOf(saved) }.getOrDefault(AuraTheme.SYSTEM) }
+        ?: AuraTheme.SYSTEM
+
+    fun setTheme(context: Context, theme: AuraTheme) {
+        prefs(context).edit().putString(KEY_THEME, theme.name).apply()
+    }
+
+    fun getTextSize(context: Context): AuraTextSize = prefs(context).getString(KEY_TEXT_SIZE, AuraTextSize.DEFAULT.name)
+        ?.let { saved -> runCatching { AuraTextSize.valueOf(saved) }.getOrDefault(AuraTextSize.DEFAULT) }
+        ?: AuraTextSize.DEFAULT
+
+    fun setTextSize(context: Context, textSize: AuraTextSize) {
+        prefs(context).edit().putString(KEY_TEXT_SIZE, textSize.name).apply()
+    }
+
     fun applyHotwordSafetyReset(context: Context) {
         val prefs = prefs(context)
         if (!prefs.getBoolean(KEY_HOTWORD_SAFETY_RESET_DONE, false)) {
@@ -61,4 +79,12 @@ object AuraPreferences {
 enum class VoiceActivationMode {
     TAP_TO_TALK,
     HOTWORD
+}
+
+enum class AuraTheme {
+    LIGHT, DARK, SYSTEM
+}
+
+enum class AuraTextSize(val scale: Float) {
+    SMALL(0.9f), DEFAULT(1f), LARGE(1.15f)
 }

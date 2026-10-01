@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.util.Log
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import com.auraai.app.accessibility.AuraAccessibilityService
 import com.auraai.app.assistant.AssistantUiState
@@ -67,9 +68,12 @@ import com.auraai.app.tools.speech.SpeechRequestResult
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.settings.AuraPreferences
+import com.auraai.app.settings.AuraTextSize
+import com.auraai.app.settings.AuraTheme
 import com.auraai.app.settings.SettingsActivity
 import com.auraai.app.settings.VoiceActivationMode
 import com.auraai.app.ui.AuraScreen
+import com.auraai.app.ui.AuraVisualState
 import com.auraai.app.ui.VoiceInputState
 import com.auraai.app.tools.voice.AuraAudioOwner
 import com.auraai.app.tools.voice.AuraAudioCoordinator
@@ -110,6 +114,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var auraMemoryRepository: SqliteAuraMemoryRepository
     private lateinit var auraAutomationService: AuraAutomationService
     private lateinit var auraAutomationRepository: SqliteAuraAutomationRepository
+    private var appliedAuraTheme: AuraTheme? = null
+    private var appliedAuraTextSize: AuraTextSize? = null
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
@@ -259,6 +265,11 @@ class MainActivity : AppCompatActivity() {
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        when (AuraPreferences.getTheme(this)) {
+            AuraTheme.LIGHT -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+            AuraTheme.DARK -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+            AuraTheme.SYSTEM -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+        }
         super.onCreate(savedInstanceState)
 
         auraScreen = AuraScreen(
@@ -289,6 +300,8 @@ class MainActivity : AppCompatActivity() {
             onAppSelected = { app -> handleSelectedApp(app) },
             onContactSelected = { match -> handleSelectedContact(match) }
         )
+        appliedAuraTheme = AuraPreferences.getTheme(this)
+        appliedAuraTextSize = AuraPreferences.getTextSize(this)
 
         flashlightTool = FlashlightTool(
             context = this,
@@ -348,12 +361,14 @@ class MainActivity : AppCompatActivity() {
                         if (activationUtteranceId == utteranceId) AuraHotwordState.SPEAKING_ACTIVATION else AuraHotwordState.SPEAKING_RESPONSE
                     )
                     auraScreen.updateVoiceInputButton(VoiceInputState.SPEAKING)
+                    AuraOverlayService.updateFloatingUi(AuraVisualState.THINKING)
                 }
             },
             onSpeechFinished = { utteranceId, completed ->
                 runOnUiThread {
                     if (isDestroyedForAura) return@runOnUiThread
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
+                    AuraOverlayService.updateFloatingUi(AuraVisualState.IDLE)
                     if (activationUtteranceId == utteranceId && isHotwordTriggered && completed &&
                         AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_ACTIVATION &&
                         AuraAudioCoordinator.currentOwner() == AuraAudioOwner.NONE
@@ -397,15 +412,20 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     auraScreen.updateVoiceInputButton(VoiceInputState.LISTENING)
                     auraScreen.showStatus("Listening...")
+                    AuraOverlayService.updateFloatingUi(AuraVisualState.LISTENING, "Listening...")
                 }
             },
             onListeningFinished = {
                 runOnUiThread {
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
+                    AuraOverlayService.updateFloatingUi(AuraVisualState.IDLE)
                 }
             },
             onTranscriptReceived = { transcript ->
-                runOnUiThread { handleVoiceTranscript(transcript) }
+                runOnUiThread {
+                    AuraOverlayService.updateFloatingUi(AuraVisualState.LISTENING, transcript)
+                    handleVoiceTranscript(transcript)
+                }
             },
             onError = { message ->
                 runOnUiThread {
@@ -488,6 +508,14 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        val currentTheme = AuraPreferences.getTheme(this)
+        val currentTextSize = AuraPreferences.getTextSize(this)
+        if (::auraScreen.isInitialized && (currentTheme != appliedAuraTheme || currentTextSize != appliedAuraTextSize)) {
+            appliedAuraTheme = currentTheme
+            appliedAuraTextSize = currentTextSize
+            recreate()
+            return
+        }
         applySettingsPreferences()
         requestHotwordRearm("activity-resume")
     }
@@ -2819,6 +2847,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderState(state: AssistantUiState) {
+        val visualState = when (state) {
+            AssistantUiState.Idle -> AuraVisualState.IDLE
+            is AssistantUiState.Processing -> AuraVisualState.THINKING
+            is AssistantUiState.Success -> AuraVisualState.SUCCESS
+            is AssistantUiState.Error -> AuraVisualState.ERROR
+        }
+        auraScreen.setVisualState(visualState)
+        AuraOverlayService.updateFloatingUi(visualState)
         val message = when (state) {
             AssistantUiState.Idle -> "Ready to help."
             is AssistantUiState.Processing -> state.message

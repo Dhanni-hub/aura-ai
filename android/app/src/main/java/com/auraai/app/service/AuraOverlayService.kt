@@ -4,9 +4,10 @@ import android.app.*
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.*
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -16,20 +17,34 @@ import com.auraai.app.MainActivity
 import com.auraai.app.R
 import com.auraai.app.settings.AuraPreferences
 import com.auraai.app.settings.VoiceActivationMode
+import com.auraai.app.ui.AuraOrbView
+import com.auraai.app.ui.AuraVisualState
 
 class AuraOverlayService : Service() {
 
     private lateinit var windowManager: WindowManager
     private var overlayView: View? = null
+    private var orbView: AuraOrbView? = null
+    private var transcriptView: TextView? = null
 
     companion object {
         private const val CHANNEL_ID = "aura_overlay_channel"
         private const val NOTIFICATION_ID = 1001
         const val EXTRA_START_LISTENING = "start_listening"
+        @Volatile private var activeService: AuraOverlayService? = null
+        @Volatile private var latestState = AuraVisualState.IDLE
+        @Volatile private var latestTranscript = ""
+
+        fun updateFloatingUi(state: AuraVisualState, transcript: String? = null) {
+            latestState = state
+            if (transcript != null) latestTranscript = transcript
+            activeService?.renderFloatingUi(state, latestTranscript)
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
+        activeService = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, createNotification())
@@ -89,27 +104,14 @@ class AuraOverlayService : Service() {
         val context = this
         val dp = { value: Int -> (value * resources.displayMetrics.density).toInt() }
 
-        val container = FrameLayout(context).apply {
-            val bg = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(25).toFloat()
-                setColor(Color.rgb(108, 77, 255))
-            }
-            background = bg
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(4), 0, dp(4))
         }
 
-        val horizontalLayout = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        val auraBadge = TextView(context).apply {
-            text = "A"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(12), 0)
+        val orb = AuraOrbView(context).apply {
+            contentDescription = "Aura floating control"
             setOnClickListener {
                 val intent = Intent(context, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -117,11 +119,25 @@ class AuraOverlayService : Service() {
                 startActivity(intent)
             }
         }
+        orbView = orb
+
+        val transcript = TextView(context).apply {
+            textSize = 14f
+            gravity = Gravity.CENTER
+            maxLines = 3
+            setTextColor(if (AuraPreferences.getTheme(context).name == "DARK") Color.WHITE else Color.BLACK)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            visibility = View.GONE
+        }
+        transcriptView = transcript
 
         val micButton = TextView(context).apply {
-            text = "🎤" // Simplified mic icon
-            textSize = 22f
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            text = "Tap to talk"
+            textSize = 13f
+            setTextColor(if (AuraPreferences.getTheme(context).name == "DARK") Color.WHITE else Color.BLACK)
+            gravity = Gravity.CENTER
+            contentDescription = "Start Aura listening"
+            setPadding(dp(12), dp(4), dp(12), dp(4))
             setOnClickListener {
                 val intent = Intent(context, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -131,11 +147,11 @@ class AuraOverlayService : Service() {
             }
         }
 
-        horizontalLayout.addView(auraBadge)
+        container.addView(orb, LinearLayout.LayoutParams(dp(220), dp(220)))
+        container.addView(transcript, LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT))
         if (AuraPreferences.getVoiceActivationMode(context) == VoiceActivationMode.TAP_TO_TALK) {
-            horizontalLayout.addView(micButton)
+            container.addView(micButton, LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        container.addView(horizontalLayout)
 
         container.setOnClickListener {
             // Optional container click handling
@@ -177,10 +193,22 @@ class AuraOverlayService : Service() {
 
         overlayView = container
         windowManager.addView(container, layoutParams)
+        renderFloatingUi(latestState, latestTranscript)
+    }
+
+    private fun renderFloatingUi(state: AuraVisualState, transcript: String) {
+        Handler(Looper.getMainLooper()).post {
+            orbView?.setVisualState(state)
+            transcriptView?.apply {
+                text = transcript
+                visibility = if (state == AuraVisualState.LISTENING && transcript.isNotBlank()) View.VISIBLE else View.GONE
+            }
+        }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (activeService === this) activeService = null
         overlayView?.let { windowManager.removeView(it) }
     }
 }

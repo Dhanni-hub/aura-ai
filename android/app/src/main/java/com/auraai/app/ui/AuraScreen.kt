@@ -1,6 +1,7 @@
 package com.auraai.app.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -11,12 +12,18 @@ import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.graphics.Typeface
+import com.auraai.app.R
 import com.auraai.app.tools.apps.LaunchableApp
 import com.auraai.app.tools.contacts.ContactMatch
+import com.auraai.app.settings.AuraPreferences
+import com.auraai.app.settings.AuraTextSize
+import com.auraai.app.settings.AuraTheme
 
 enum class VoiceInputState {
     IDLE, LISTENING, SPEAKING
@@ -50,13 +57,22 @@ class AuraScreen(
     private val onAppSelected: (LaunchableApp) -> Unit,
     private val onContactSelected: (ContactMatch) -> Unit
 ) {
-    private val isDarkMode = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-    private val primaryColor = Color.rgb(108, 77, 255)
-    private val surfaceColor = if (isDarkMode) Color.rgb(45, 45, 48) else Color.rgb(245, 246, 250)
-    private val textColor = if (isDarkMode) Color.WHITE else Color.rgb(30, 30, 30)
-    private val backgroundColor = if (isDarkMode) Color.rgb(30, 30, 30) else Color.WHITE
+    private val isDarkMode = when (AuraPreferences.getTheme(context)) {
+        AuraTheme.DARK -> true
+        AuraTheme.LIGHT -> false
+        AuraTheme.SYSTEM -> (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+    private val textScale = AuraPreferences.getTextSize(context).scale
+    private val primaryColor = if (isDarkMode) Color.WHITE else Color.rgb(80, 79, 190)
+    private val surfaceColor = if (isDarkMode) Color.TRANSPARENT else Color.argb(150, 255, 255, 255)
+    private val textColor = if (isDarkMode) Color.WHITE else Color.rgb(31, 34, 49)
+    private val mutedTextColor = if (isDarkMode) Color.WHITE else Color.rgb(91, 96, 116)
+    private val backgroundColor = if (isDarkMode) Color.BLACK else Color.rgb(237, 242, 250)
+    private val orbView = AuraOrbView(context)
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
+
+    private fun sp(value: Float): Float = value * textScale
 
     private fun rounded(color: Int, radius: Float): GradientDrawable {
         return GradientDrawable().apply {
@@ -74,14 +90,14 @@ class AuraScreen(
     }
 
     private fun stylePrimaryButton(button: Button) {
-        button.background = rounded(primaryColor, 8f)
-        button.setTextColor(Color.WHITE)
+        button.background = rounded(if (isDarkMode) Color.WHITE else Color.argb(210, 220, 225, 255), 18f)
+        button.setTextColor(if (isDarkMode) Color.BLACK else textColor)
         button.isAllCaps = false
         button.setPadding(dp(18), dp(10), dp(18), dp(10))
     }
 
     private fun styleSecondaryButton(button: Button) {
-        val bgColor = if (isDarkMode) Color.rgb(60, 60, 64) else Color.LTGRAY
+        val bgColor = if (isDarkMode) Color.BLACK else Color.argb(180, 255, 255, 255)
         button.background = rounded(bgColor, 8f)
         button.setTextColor(textColor)
         button.isAllCaps = false
@@ -90,18 +106,18 @@ class AuraScreen(
 
     private val commandInput = EditText(context).apply {
         hint = "Type a command"
-        textSize = 15f
+        textSize = sp(15f)
         setSingleLine(true)
         imeOptions = EditorInfo.IME_ACTION_DONE
-        background = rounded(surfaceColor, 8f)
+        background = rounded(surfaceColor, 20f)
         setPadding(dp(14), dp(10), dp(14), dp(10))
         setTextColor(textColor)
-        setHintTextColor(Color.GRAY)
+        setHintTextColor(mutedTextColor)
     }
 
     val statusText = TextView(context).apply {
         text = "Ready to help."
-        textSize = 15f
+        textSize = sp(15f)
         gravity = Gravity.CENTER
         maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
@@ -110,23 +126,17 @@ class AuraScreen(
     }
 
     private val tapToTalkButton = Button(context).apply {
-        text = "Tap\nto Talk"
-        textSize = 20f
+        text = "Tap to Talk"
+        textSize = sp(17f)
         gravity = Gravity.CENTER
-        background = oval(primaryColor)
-        setTextColor(Color.WHITE)
+        background = null
+        setTextColor(textColor)
+        typeface = Typeface.DEFAULT_BOLD
         isAllCaps = false
         setOnClickListener { onStartVoiceInput() }
     }
 
-    private val settingsButton = Button(context).apply {
-        text = "⚙"
-        textSize = 22f
-        background = oval(surfaceColor)
-        setTextColor(textColor)
-        isAllCaps = false
-        setOnClickListener { onOpenSettings() }
-    }
+    private val settingsButton = iconButton(R.drawable.ic_settings, "Open Settings") { onOpenSettings() }
 
     private val appChoiceTitle = promptTitle("Choose an app")
     private val appChoiceContainer = choiceContainer()
@@ -214,38 +224,35 @@ class AuraScreen(
     private val contentView = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(20), dp(20), dp(20), dp(24))
+        setPadding(dp(24), dp(18), dp(24), dp(28))
 
         val topBar = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
                 text = "Aura"
-                textSize = 24f
+                textSize = sp(26f)
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(primaryColor)
             }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(settingsButton, LinearLayout.LayoutParams(dp(48), dp(48)))
+            addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
 
         val hintText = TextView(context).apply {
-            text = "Tap or say 'Hey Aura'"
-            textSize = 14f
+            text = "A quiet space for your next thought"
+            textSize = sp(14f)
             gravity = Gravity.CENTER
-            setTextColor(Color.GRAY)
-            setPadding(dp(16), dp(10), dp(16), dp(8))
+            setTextColor(mutedTextColor)
+            setPadding(dp(16), dp(6), dp(16), dp(4))
         }
 
-        val sendButton = Button(context).apply {
-            text = "Send"
-            stylePrimaryButton(this)
-            setOnClickListener { onRunTypedCommand(commandInput.text.toString()) }
-        }
+        val sendButton = iconButton(R.drawable.ic_send, "Send command") { onRunTypedCommand(commandInput.text.toString()) }
 
         val typedRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(commandInput, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-            addView(sendButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            addView(sendButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply {
                 leftMargin = dp(8)
             })
         }
@@ -260,12 +267,15 @@ class AuraScreen(
         }
 
         addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(FrameLayout(context).apply {
-            addView(tapToTalkButton, FrameLayout.LayoutParams(dp(184), dp(184), Gravity.CENTER))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f).apply {
-            topMargin = dp(24)
+        addView(hintText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
         })
-        addView(hintText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(FrameLayout(context).apply {
+            addView(orbView, FrameLayout.LayoutParams(dp(300), dp(300), Gravity.CENTER))
+            addView(tapToTalkButton, FrameLayout.LayoutParams(dp(220), dp(72), Gravity.CENTER))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply {
+            topMargin = dp(12)
+        })
         addView(statusText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         addView(typedRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(10)
@@ -295,7 +305,7 @@ class AuraScreen(
         }
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = rounded(surfaceColor, 8f)
+            background = rounded(surfaceColor, 20f)
             setPadding(dp(16), dp(16), dp(16), dp(16))
             addView(text)
             addView(primary, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) })
@@ -308,9 +318,24 @@ class AuraScreen(
         addView(wrapper, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
     }
 
+    private fun iconButton(icon: Int, description: String, onClick: () -> Unit): ImageButton {
+        return ImageButton(context).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(if (isDarkMode) Color.BLACK else Color.WHITE)
+            contentDescription = description
+            background = rounded(if (isDarkMode) Color.WHITE else primaryColor, 18f)
+            setPadding(dp(13), dp(13), dp(13), dp(13))
+            setOnClickListener { onClick() }
+        }
+    }
+
     val rootView = ScrollView(context).apply {
         isFillViewport = true
-        setBackgroundColor(backgroundColor)
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            if (isDarkMode) intArrayOf(Color.BLACK, Color.BLACK, Color.BLACK)
+            else intArrayOf(Color.rgb(237, 242, 250), Color.rgb(249, 246, 255), Color.rgb(235, 248, 248))
+        )
         addView(contentView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.MATCH_PARENT))
     }
 
@@ -335,20 +360,24 @@ class AuraScreen(
         when (state) {
             VoiceInputState.LISTENING -> {
                 tapToTalkButton.isEnabled = false
-                tapToTalkButton.text = "Listening"
-                tapToTalkButton.background = oval(Color.rgb(255, 87, 87))
+                tapToTalkButton.text = "Listening..."
+                orbView.setVisualState(AuraVisualState.LISTENING)
             }
             VoiceInputState.SPEAKING -> {
                 tapToTalkButton.isEnabled = false
                 tapToTalkButton.text = "Speaking"
-                tapToTalkButton.background = oval(primaryColor)
+                orbView.setVisualState(AuraVisualState.THINKING)
             }
             VoiceInputState.IDLE -> {
                 tapToTalkButton.isEnabled = true
-                tapToTalkButton.text = "Tap\nto Talk"
-                tapToTalkButton.background = oval(primaryColor)
+                tapToTalkButton.text = "Tap to Talk"
+                orbView.setVisualState(AuraVisualState.IDLE)
             }
         }
+    }
+
+    fun setVisualState(state: AuraVisualState) {
+        orbView.setVisualState(state)
     }
 
     fun setTapToTalkVisible(visible: Boolean) {
