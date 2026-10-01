@@ -1,5 +1,7 @@
 package com.auraai.app.commands
 
+import com.auraai.app.automation.AutomationAction
+
 sealed interface AuraCommand {
 
     data object TurnFlashlightOn : AuraCommand
@@ -144,6 +146,27 @@ sealed interface AuraCommand {
 
     data class ForgetMemory(
         val query: String
+    ) : AuraCommand
+
+    data class CreateAutomation(
+        val name: String,
+        val triggerPhrase: String,
+        val actions: List<AutomationAction>
+    ) : AuraCommand
+
+    data object ListAutomations : AuraCommand
+
+    data class SetAutomationEnabled(
+        val name: String,
+        val enabled: Boolean
+    ) : AuraCommand
+
+    data class DeleteAutomation(
+        val name: String
+    ) : AuraCommand
+
+    data class TriggerAutomation(
+        val triggerPhrase: String
     ) : AuraCommand
 
     data object CurrentTime : AuraCommand

@@ -1,5 +1,6 @@
 ﻿package com.auraai.app
 
+import android.app.AlertDialog
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -27,8 +28,16 @@ import com.auraai.app.commands.candidateResolution
 import com.auraai.app.commands.ReminderRequest
 import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.commands.VoiceCommandNormalizer
+import com.auraai.app.automation.AuraAutomation
+import com.auraai.app.automation.AuraAutomationService
+import com.auraai.app.automation.AutomationResult
+import com.auraai.app.automation.NewAuraAutomation
+import com.auraai.app.automation.SqliteAuraAutomationRepository
 import com.auraai.app.tools.ToolResult
 import com.auraai.app.tools.AuraToolContracts
+import com.auraai.app.tools.ToolExecutionReport
+import com.auraai.app.tools.ToolRegistry
+import com.auraai.app.tools.ToolVerificationHandler
 import com.auraai.app.memory.AuraMemory
 import com.auraai.app.memory.AuraMemoryService
 import com.auraai.app.memory.MemoryResult
@@ -99,6 +108,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var voiceInputTool: VoiceInputTool
     private lateinit var auraMemoryService: AuraMemoryService
     private lateinit var auraMemoryRepository: SqliteAuraMemoryRepository
+    private lateinit var auraAutomationService: AuraAutomationService
+    private lateinit var auraAutomationRepository: SqliteAuraAutomationRepository
 
     private var pendingTorchState: Boolean? = null
     private var pendingAlarmTime: AlarmTime? = null
@@ -306,6 +317,11 @@ class MainActivity : AppCompatActivity() {
         auraMemoryService = AuraMemoryService(
             repository = auraMemoryRepository,
             isMemoryEnabled = { AuraPreferences.isMemoryEnabled(this) }
+        )
+        auraAutomationRepository = SqliteAuraAutomationRepository(this)
+        auraAutomationService = AuraAutomationService(
+            repository = auraAutomationRepository,
+            registry = automationRegistry()
         )
 
         speechTool = SpeechTool(
@@ -519,8 +535,22 @@ class MainActivity : AppCompatActivity() {
         speechTool.release()
         voiceInputTool.release()
         auraMemoryRepository.close()
+        auraAutomationRepository.close()
         super.onDestroy()
     }
+
+    private fun automationRegistry(): ToolRegistry = AuraToolContracts.createRegistry(
+        executor = { name -> com.auraai.app.tools.ToolExecutor { arguments, _ ->
+            when (name) {
+                "timer.start" -> startTimer(arguments["durationMinutes"] as Int)
+                "apps.open" -> runOpenAppCommand(arguments["app"] as String)
+                "time.current" -> reportCurrentTime()
+                "date.current" -> reportCurrentDate()
+            }
+            ToolExecutionReport("$name completed.")
+        } },
+        verifier = { ToolVerificationHandler { _, _, _ -> true } }
+    )
 
     private fun requestVoiceInput() {
         markUserInteraction()
@@ -1339,6 +1369,26 @@ class MainActivity : AppCompatActivity() {
                 is AuraCommand.ForgetMemory -> {
                     auraScreen.clearCommandInput()
                     requestForgetMemory(command.query)
+                }
+                is AuraCommand.CreateAutomation -> {
+                    auraScreen.clearCommandInput()
+                    requestAutomationCreation(command)
+                }
+                AuraCommand.ListAutomations -> {
+                    auraScreen.clearCommandInput()
+                    listAutomations()
+                }
+                is AuraCommand.SetAutomationEnabled -> {
+                    auraScreen.clearCommandInput()
+                    setAutomationEnabled(command.name, command.enabled)
+                }
+                is AuraCommand.DeleteAutomation -> {
+                    auraScreen.clearCommandInput()
+                    requestAutomationDeletion(command.name)
+                }
+                is AuraCommand.TriggerAutomation -> {
+                    auraScreen.clearCommandInput()
+                    triggerAutomation(command.triggerPhrase)
                 }
                 AuraCommand.CurrentTime -> {
                     auraScreen.clearCommandInput()
@@ -2507,6 +2557,73 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Cancel") { dialog, _ -> dialog.dismiss() }
             .setPositiveButton("Clear") { _, _ -> clearNotes() }
             .show()
+    }
+
+    private fun requestAutomationCreation(command: AuraCommand.CreateAutomation) {
+        AlertDialog.Builder(this)
+            .setTitle("Create automation?")
+            .setMessage("When you say \"${command.triggerPhrase}\", run ${command.actions.size} action(s).")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Create") { _, _ ->
+                when (val result = auraAutomationService.create(NewAuraAutomation(command.name, command.triggerPhrase, command.actions))) {
+                    is AutomationResult.Created -> renderState(AssistantUiState.Success("Automation ${result.automation.name} was created."))
+                    is AutomationResult.Rejected -> renderState(AssistantUiState.Error(result.message))
+                    is AutomationResult.Executed -> Unit
+                }
+            }
+            .show()
+    }
+
+    private fun listAutomations() {
+        val automations = auraAutomationRepository.list()
+        renderState(AssistantUiState.Success(if (automations.isEmpty()) {
+            "You do not have any automations."
+        } else {
+            automations.joinToString(" ") { automation ->
+                "${automation.name}: ${if (automation.enabled) "enabled" else "disabled"}, ${automation.actions.size} action(s)."
+            }
+        }))
+    }
+
+    private fun setAutomationEnabled(name: String, enabled: Boolean) {
+        val automation = auraAutomationRepository.list().firstOrNull { it.name.equals(name, ignoreCase = true) }
+        if (automation == null) {
+            renderState(AssistantUiState.Error("I could not find an automation named $name."))
+            return
+        }
+        if (auraAutomationService.setEnabled(automation.id, enabled)) {
+            renderState(AssistantUiState.Success("Automation ${automation.name} is now ${if (enabled) "enabled" else "disabled"}."))
+        } else {
+            renderState(AssistantUiState.Error("I could not update that automation."))
+        }
+    }
+
+    private fun requestAutomationDeletion(name: String) {
+        val automation = auraAutomationRepository.list().firstOrNull { it.name.equals(name, ignoreCase = true) }
+        if (automation == null) {
+            renderState(AssistantUiState.Error("I could not find an automation named $name."))
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Delete automation?")
+            .setMessage(automation.name)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Delete") { _, _ ->
+                renderState(if (auraAutomationService.delete(automation.id)) {
+                    AssistantUiState.Success("Automation ${automation.name} was deleted.")
+                } else {
+                    AssistantUiState.Error("That automation was already deleted.")
+                })
+            }
+            .show()
+    }
+
+    private fun triggerAutomation(triggerPhrase: String) {
+        when (val result = auraAutomationService.execute(triggerPhrase)) {
+            is AutomationResult.Executed -> renderState(AssistantUiState.Success(result.report.userMessage()))
+            is AutomationResult.Rejected -> renderState(AssistantUiState.Error(result.message))
+            is AutomationResult.Created -> Unit
+        }
     }
 
     private fun requestMemoryCreateConfirmation(content: String) {

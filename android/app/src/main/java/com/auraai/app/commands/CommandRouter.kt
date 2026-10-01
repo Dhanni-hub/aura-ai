@@ -1,5 +1,6 @@
 package com.auraai.app.commands
 
+import com.auraai.app.automation.AutomationAction
 import com.auraai.app.commands.ScreenReadMode
 import java.util.Locale
 
@@ -32,6 +33,18 @@ class CommandRouter {
             command.startsWith("what do you remember about ") -> parseMemorySearch(command)
 
             command.startsWith("forget") -> parseForgetMemory(command)
+
+            command in setOf("show my automations", "show automations", "list my automations", "list automations") -> AuraCommand.ListAutomations
+
+            command.startsWith("create an automation") || command.startsWith("create automation") -> parseCreateAutomation(command)
+
+            command.startsWith("enable automation ") -> AuraCommand.SetAutomationEnabled(command.removePrefix("enable automation ").trim(), true)
+
+            command.startsWith("disable automation ") -> AuraCommand.SetAutomationEnabled(command.removePrefix("disable automation ").trim(), false)
+
+            command.startsWith("delete automation ") -> AuraCommand.DeleteAutomation(command.removePrefix("delete automation ").trim())
+
+            command.startsWith("run automation ") -> AuraCommand.TriggerAutomation(command.removePrefix("run automation ").trim())
 
             isNoteAddCommand(command) -> parseAddNoteCommand(command)
 
@@ -324,6 +337,26 @@ class CommandRouter {
             .replace(Regex("\\s+memory$"), "")
             .trim()
         return if (query.isBlank()) AuraCommand.Clarify("Which memory should I forget?") else AuraCommand.ForgetMemory(query)
+    }
+
+    private fun parseCreateAutomation(command: String): AuraCommand {
+        val match = Regex("^create (?:an )?automation(?: called| named)?\\s+(.+?)\\s+(?:that says|when i say|:)\\s*(.+?)\\s+(?:then|and then)\\s+(.+)$").find(command)
+            ?: return AuraCommand.Clarify("Tell me the automation name, trigger phrase, and actions.")
+        val name = match.groupValues[1].trim()
+        val trigger = match.groupValues[2].trim()
+        val actionPhrases = match.groupValues[3].split(Regex("\\s+and then\\s+|\\s+then\\s+|\\s+and\\s+"))
+        val actions = actionPhrases.mapNotNull { phrase ->
+            val action = route(phrase.trim())
+            val intent = ParsedIntent.fromCommand(action)
+            if (intent.intentType in setOf("timer.start", "apps.open", "time.current", "date.current")) {
+                AutomationAction(intent.intentType, intent.parameters)
+            } else null
+        }
+        return if (name.isBlank() || trigger.isBlank() || actions.size != actionPhrases.size) {
+            AuraCommand.Clarify("I only support registered offline actions in automations.")
+        } else {
+            AuraCommand.CreateAutomation(name, trigger, actions)
+        }
     }
 
     private fun parseAddNoteCommand(command: String): AuraCommand {
