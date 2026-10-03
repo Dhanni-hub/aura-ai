@@ -22,6 +22,8 @@ class VoiceInputTool(
     private val onError: (String) -> Unit,
     private val onHotwordDetected: () -> Unit = {},
     private val onHotwordIdle: (String) -> Unit = {},
+    private val onAudioLevelChanged: (Float) -> Unit = {},
+    private val onAudioActivityChanged: (Boolean) -> Unit = {},
     private val isHotwordEnabled: () -> Boolean = { true }
 ) {
     private val tag = "AuraSpeech"
@@ -210,15 +212,20 @@ class VoiceInputTool(
 
                     override fun onBeginningOfSpeech() {
                         val session = sessionOrIgnore(sessionId, "onBeginningOfSpeech") ?: return
+                        onAudioActivityChanged(true)
                         logEvent(if (session.isHotword) "HOTWORD_ON_BEGINNING_OF_SPEECH" else "COMMAND_ON_BEGINNING_OF_SPEECH", session, null)
                     }
 
-                    override fun onRmsChanged(rmsdB: Float) = Unit
+                    override fun onRmsChanged(rmsdB: Float) {
+                        if (sessionOrIgnore(sessionId, "onRmsChanged") != null) onAudioLevelChanged(rmsdB)
+                    }
 
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
 
                     override fun onEndOfSpeech() {
                         val session = sessionOrIgnore(sessionId, "onEndOfSpeech") ?: return
+                        onAudioActivityChanged(false)
+                        onAudioLevelChanged(-2f)
                         logEvent(if (session.isHotword) "HOTWORD_ON_END_OF_SPEECH" else "COMMAND_ON_END_OF_SPEECH", session, null)
                     }
 
@@ -325,6 +332,8 @@ class VoiceInputTool(
         }
         session.completed = true
         currentSession = null
+        onAudioActivityChanged(false)
+        onAudioLevelChanged(-2f)
         if (destroy) {
             try {
                 session.recognizer.setRecognitionListener(null)

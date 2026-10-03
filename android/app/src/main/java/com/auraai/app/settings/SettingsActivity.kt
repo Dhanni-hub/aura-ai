@@ -16,6 +16,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -188,18 +189,26 @@ class SettingsActivity : AppCompatActivity() {
         content.addView(sectionLabel("Security"))
         content.addView(infoRow("Confirmation required", "Sensitive actions ask for confirmation before they run."))
 
-        setContentView(
-            ScrollView(this).apply {
-                isFillViewport = true
-                setBackgroundColor(backgroundColor)
-                addView(content)
-            }
-        )
+        val settingsScroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(backgroundColor)
+            addView(content)
+        }
+        setContentView(settingsScroll)
+        applySavedTextScale(settingsScroll)
     }
 
     override fun onResume() {
         super.onResume()
         refreshStatuses()
+    }
+
+    private fun applySavedTextScale(view: View) {
+        val scale = AuraPreferences.getTextSize(this).scale
+        when (view) {
+            is TextView -> view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, view.textSize * scale)
+            is ViewGroup -> for (index in 0 until view.childCount) applySavedTextScale(view.getChildAt(index))
+        }
     }
 
     override fun onDestroy() {

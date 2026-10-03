@@ -177,7 +177,7 @@ class AuraScreen(
     private fun promptTitle(title: String): TextView {
         return TextView(context).apply {
             text = title
-            textSize = 16f
+            textSize = sp(16f)
             gravity = Gravity.CENTER
             visibility = View.GONE
             setTextColor(textColor)
@@ -187,7 +187,7 @@ class AuraScreen(
 
     private fun hiddenPrompt(): TextView {
         return TextView(context).apply {
-            textSize = 16f
+            textSize = sp(16f)
             gravity = Gravity.CENTER
             visibility = View.GONE
             setTextColor(textColor)
@@ -271,7 +271,7 @@ class AuraScreen(
             topMargin = dp(12)
         })
         addView(FrameLayout(context).apply {
-            addView(orbView, FrameLayout.LayoutParams(dp(300), dp(300), Gravity.CENTER))
+            addView(orbView, FrameLayout.LayoutParams(dp(248), dp(248), Gravity.CENTER))
             addView(tapToTalkButton, FrameLayout.LayoutParams(dp(220), dp(72), Gravity.CENTER))
         }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply {
             topMargin = dp(12)
@@ -378,6 +378,14 @@ class AuraScreen(
 
     fun setVisualState(state: AuraVisualState) {
         orbView.setVisualState(state)
+    }
+
+    fun setAudioLevelDb(levelDb: Float) {
+        orbView.setAudioLevelDb(levelDb)
+    }
+
+    fun setAudioActivity(active: Boolean) {
+        orbView.setAudioActivity(active)
     }
 
     fun setTapToTalkVisible(visible: Boolean) {

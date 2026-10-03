@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.view.*
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -26,19 +27,43 @@ class AuraOverlayService : Service() {
     private var overlayView: View? = null
     private var orbView: AuraOrbView? = null
     private var transcriptView: TextView? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var layoutParams: WindowManager.LayoutParams? = null
+    private var audioLevelDb = -2f
+    private var audioActive = false
+    private var lastUserTouchAt = 0L
+    private val dockRunnable = Runnable { dockToNearestEdge() }
 
     companion object {
         private const val CHANNEL_ID = "aura_overlay_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val DOCK_DELAY_MS = 5_000L
         const val EXTRA_START_LISTENING = "start_listening"
         @Volatile private var activeService: AuraOverlayService? = null
         @Volatile private var latestState = AuraVisualState.IDLE
         @Volatile private var latestTranscript = ""
+        @Volatile private var latestAudioLevelDb = -2f
+        @Volatile private var latestAudioActive = false
 
         fun updateFloatingUi(state: AuraVisualState, transcript: String? = null) {
             latestState = state
             if (transcript != null) latestTranscript = transcript
+            if (state != AuraVisualState.LISTENING) {
+                latestAudioActive = false
+                latestAudioLevelDb = -2f
+            }
             activeService?.renderFloatingUi(state, latestTranscript)
+        }
+
+        fun updateAudioLevel(levelDb: Float) {
+            latestAudioLevelDb = levelDb
+            activeService?.renderAudioLevel(levelDb)
+        }
+
+        fun updateAudioActivity(active: Boolean) {
+            latestAudioActive = active
+            if (!active) latestAudioLevelDb = -2f
+            activeService?.renderAudioActivity(active)
         }
     }
 
@@ -85,6 +110,8 @@ class AuraOverlayService : Service() {
     }
 
     private fun showOverlay() {
+        val context = this
+        val dp = { value: Int -> (value * resources.displayMetrics.density).toInt() }
         val layoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -97,12 +124,10 @@ class AuraOverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 100
+            x = dp(8)
             y = 100
         }
-
-        val context = this
-        val dp = { value: Int -> (value * resources.displayMetrics.density).toInt() }
+        this.layoutParams = layoutParams
 
         val container = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -122,7 +147,7 @@ class AuraOverlayService : Service() {
         orbView = orb
 
         val transcript = TextView(context).apply {
-            textSize = 14f
+            textSize = 12f * AuraPreferences.getTextSize(context).scale
             gravity = Gravity.CENTER
             maxLines = 3
             setTextColor(if (AuraPreferences.getTheme(context).name == "DARK") Color.WHITE else Color.BLACK)
@@ -132,12 +157,12 @@ class AuraOverlayService : Service() {
         transcriptView = transcript
 
         val micButton = TextView(context).apply {
-            text = "Tap to talk"
-            textSize = 13f
+            text = "Mic"
+            textSize = 12f * AuraPreferences.getTextSize(context).scale
             setTextColor(if (AuraPreferences.getTheme(context).name == "DARK") Color.WHITE else Color.BLACK)
             gravity = Gravity.CENTER
             contentDescription = "Start Aura listening"
-            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
             setOnClickListener {
                 val intent = Intent(context, MainActivity::class.java).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -147,10 +172,10 @@ class AuraOverlayService : Service() {
             }
         }
 
-        container.addView(orb, LinearLayout.LayoutParams(dp(220), dp(220)))
-        container.addView(transcript, LinearLayout.LayoutParams(dp(240), LinearLayout.LayoutParams.WRAP_CONTENT))
+        container.addView(orb, LinearLayout.LayoutParams(dp(76), dp(76)))
+        container.addView(transcript, LinearLayout.LayoutParams(dp(180), LinearLayout.LayoutParams.WRAP_CONTENT))
         if (AuraPreferences.getVoiceActivationMode(context) == VoiceActivationMode.TAP_TO_TALK) {
-            container.addView(micButton, LinearLayout.LayoutParams(dp(150), LinearLayout.LayoutParams.WRAP_CONTENT))
+            container.addView(micButton, LinearLayout.LayoutParams(dp(56), dp(36)))
         }
 
         container.setOnClickListener {
@@ -166,6 +191,8 @@ class AuraOverlayService : Service() {
             override fun onTouch(v: View, event: MotionEvent): Boolean {
                 when (event.action) {
                     MotionEvent.ACTION_DOWN -> {
+                        mainHandler.removeCallbacks(dockRunnable)
+                        lastUserTouchAt = SystemClock.uptimeMillis()
                         initialX = layoutParams.x
                         initialY = layoutParams.y
                         initialTouchX = event.rawX
@@ -184,6 +211,7 @@ class AuraOverlayService : Service() {
                         if (diffX < 10 && diffY < 10) {
                             v.performClick()
                         }
+                        scheduleDock()
                         return true
                     }
                 }
@@ -194,11 +222,20 @@ class AuraOverlayService : Service() {
         overlayView = container
         windowManager.addView(container, layoutParams)
         renderFloatingUi(latestState, latestTranscript)
+        renderAudioLevel(latestAudioLevelDb)
+        renderAudioActivity(latestAudioActive)
+        scheduleDock()
     }
 
     private fun renderFloatingUi(state: AuraVisualState, transcript: String) {
         Handler(Looper.getMainLooper()).post {
             orbView?.setVisualState(state)
+            if (state != AuraVisualState.LISTENING) {
+                audioActive = false
+                audioLevelDb = -2f
+                orbView?.setAudioActivity(false)
+                orbView?.setAudioLevelDb(-2f)
+            }
             transcriptView?.apply {
                 text = transcript
                 visibility = if (state == AuraVisualState.LISTENING && transcript.isNotBlank()) View.VISIBLE else View.GONE
@@ -206,9 +243,43 @@ class AuraOverlayService : Service() {
         }
     }
 
+    private fun renderAudioLevel(levelDb: Float) {
+        mainHandler.post {
+            audioLevelDb = levelDb
+            orbView?.setAudioLevelDb(levelDb)
+        }
+    }
+
+    private fun renderAudioActivity(active: Boolean) {
+        mainHandler.post {
+            audioActive = active
+            orbView?.setAudioActivity(active)
+        }
+    }
+
+    private fun scheduleDock() {
+        mainHandler.removeCallbacks(dockRunnable)
+        mainHandler.postDelayed(dockRunnable, DOCK_DELAY_MS)
+    }
+
+    private fun dockToNearestEdge() {
+        val view = overlayView ?: return
+        val params = layoutParams ?: return
+        val screenWidth = resources.displayMetrics.widthPixels
+        val maxX = (screenWidth - view.width).coerceAtLeast(0)
+        val dockRight = params.x + view.width / 2 > screenWidth / 2
+        params.x = if (dockRight) maxX else 0
+        runCatching { windowManager.updateViewLayout(view, params) }
+    }
+
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
         if (activeService === this) activeService = null
-        overlayView?.let { windowManager.removeView(it) }
+        overlayView?.let { runCatching { windowManager.removeView(it) } }
+        overlayView = null
+        orbView = null
+        transcriptView = null
     }
+
 }

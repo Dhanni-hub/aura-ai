@@ -411,6 +411,7 @@ class MainActivity : AppCompatActivity() {
             onListeningStarted = {
                 runOnUiThread {
                     auraScreen.updateVoiceInputButton(VoiceInputState.LISTENING)
+                    auraScreen.setAudioLevelDb(-2f)
                     auraScreen.showStatus("Listening...")
                     AuraOverlayService.updateFloatingUi(AuraVisualState.LISTENING, "Listening...")
                 }
@@ -418,8 +419,21 @@ class MainActivity : AppCompatActivity() {
             onListeningFinished = {
                 runOnUiThread {
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
+                    auraScreen.setAudioLevelDb(-2f)
                     AuraOverlayService.updateFloatingUi(AuraVisualState.IDLE)
                 }
+            },
+            onAudioLevelChanged = { levelDb ->
+                runOnUiThread {
+                    if (!isDestroyedForAura) auraScreen.setAudioLevelDb(levelDb)
+                }
+                AuraOverlayService.updateAudioLevel(levelDb)
+            },
+            onAudioActivityChanged = { active ->
+                runOnUiThread {
+                    if (!isDestroyedForAura) auraScreen.setAudioActivity(active)
+                }
+                AuraOverlayService.updateAudioActivity(active)
             },
             onTranscriptReceived = { transcript ->
                 runOnUiThread {
