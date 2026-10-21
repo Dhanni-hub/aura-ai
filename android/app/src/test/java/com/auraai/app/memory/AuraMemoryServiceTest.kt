@@ -4,6 +4,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class AuraMemoryServiceTest {
     private val repository = FakeAuraMemoryRepository()
@@ -27,7 +30,7 @@ class AuraMemoryServiceTest {
     }
 
     @Test
-    fun dataSurvivesServiceRecreationAndCanBeEdited() {
+    fun sharedRepositoryDataCanBeLoadedByNewServiceAndEdited() {
         val firstService = service()
         val created = (firstService.create("My charger is in the bedroom", "user_command") as MemoryResult.Success).value
         now += 5_000
@@ -79,6 +82,22 @@ class AuraMemoryServiceTest {
     }
 
     @Test
+    fun asyncMemoryReadsRunOffTheCallingThread() {
+        val caller = Thread.currentThread()
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "AuraLocalDatabaseTest") }
+        val asyncService = AuraMemoryService(repository, { enabled }, { now }, executor)
+        val finished = CountDownLatch(1)
+        try {
+            asyncService.listAsync { finished.countDown() }
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+            assertTrue(repository.lastReadThread !== caller)
+            assertEquals("AuraLocalDatabaseTest", repository.lastReadThread?.name)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun validationAndRepositoryFailuresAreReported() {
         assertTrue(service().create("  ", "user_command") is MemoryResult.Failure)
         assertTrue(service().create("valid", " ") is MemoryResult.Failure)
@@ -94,6 +113,8 @@ private class FakeAuraMemoryRepository : AuraMemoryRepository {
     private val records = linkedMapOf<Long, AuraMemory>()
     private var nextId = 1L
     var failWrites = false
+    @Volatile
+    var lastReadThread: Thread? = null
 
     override fun insert(memory: NewAuraMemory, timestamp: Long): AuraMemory {
         check(!failWrites)
@@ -102,7 +123,10 @@ private class FakeAuraMemoryRepository : AuraMemoryRepository {
         return stored
     }
 
-    override fun listEnabled() = records.values.filter(AuraMemory::enabled).sortedByDescending(AuraMemory::updatedAt)
+    override fun listEnabled(): List<AuraMemory> {
+        lastReadThread = Thread.currentThread()
+        return records.values.filter(AuraMemory::enabled).sortedByDescending(AuraMemory::updatedAt)
+    }
 
     override fun searchEnabled(query: String) = listEnabled().filter {
         it.content.contains(query, ignoreCase = true) || it.category?.contains(query, ignoreCase = true) == true

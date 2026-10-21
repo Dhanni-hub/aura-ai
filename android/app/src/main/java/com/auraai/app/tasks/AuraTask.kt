@@ -7,6 +7,8 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeParseException
 import java.util.UUID
+import java.util.concurrent.Executor
+import com.auraai.app.persistence.AuraDatabaseExecutor
 
 enum class AuraTaskStatus {
     PENDING,
@@ -40,6 +42,18 @@ enum class ReminderEligibility {
     NOT_CONFIGURED,
     PERMISSION_REQUIRED,
     INVALID_TIME
+}
+
+enum class ReminderRestoreAction {
+    NONE,
+    SCHEDULE,
+    SHOW_OVERDUE
+}
+
+fun reminderRestoreAction(reminderAt: Long?, now: Long): ReminderRestoreAction = when {
+    reminderAt == null -> ReminderRestoreAction.NONE
+    reminderAt > now -> ReminderRestoreAction.SCHEDULE
+    else -> ReminderRestoreAction.SHOW_OVERDUE
 }
 
 fun taskReminderEligibility(reminderAt: Long?, now: Long, notificationsAllowed: Boolean): ReminderEligibility = when {
@@ -117,6 +131,7 @@ interface AuraTaskRepository {
     fun list(status: AuraTaskStatus): List<AuraTask>
     fun find(id: String): AuraTask?
     fun update(task: AuraTask): Boolean
+    fun delete(id: String): Boolean
 }
 
 sealed interface TaskOperation<out T> {
@@ -126,7 +141,10 @@ sealed interface TaskOperation<out T> {
 
 class AuraTaskService(
     private val repository: AuraTaskRepository,
-    private val clock: Clock = Clock.systemDefaultZone()
+    private val clock: Clock = Clock.systemDefaultZone(),
+    private val ioExecutor: Executor = Executor { operation ->
+        AuraDatabaseExecutor.execute(operation::run)
+    }
 ) {
     data class CreateResult(val task: AuraTask, val alreadyExisted: Boolean)
 
@@ -195,6 +213,27 @@ class AuraTaskService(
             onFailure = { TaskOperation.Failure("The task could not be updated.") }
         )
     }
+
+    fun delete(id: String): TaskOperation<Boolean> =
+        runCatching { repository.delete(id) }.fold(
+            onSuccess = { TaskOperation.Success(it) },
+            onFailure = { TaskOperation.Failure("The task could not be deleted from this device.") }
+        )
+
+    fun createAsync(task: NewAuraTask, callback: (TaskOperation<CreateResult>) -> Unit) =
+        ioExecutor.execute { callback(create(task)) }
+
+    fun listAsync(status: AuraTaskStatus, callback: (TaskOperation<List<AuraTask>>) -> Unit) =
+        ioExecutor.execute { callback(list(status)) }
+
+    fun findAsync(id: String, callback: (TaskOperation<AuraTask?>) -> Unit) =
+        ioExecutor.execute { callback(find(id)) }
+
+    fun updateAsync(task: AuraTask, callback: (TaskOperation<Boolean>) -> Unit) =
+        ioExecutor.execute { callback(update(task)) }
+
+    fun deleteAsync(id: String, callback: (TaskOperation<Boolean>) -> Unit) =
+        ioExecutor.execute { callback(delete(id)) }
 
     companion object {
         const val MAX_TITLE_LENGTH = 200

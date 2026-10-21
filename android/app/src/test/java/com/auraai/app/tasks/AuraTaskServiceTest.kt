@@ -3,6 +3,9 @@ package com.auraai.app.tasks
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -105,11 +108,52 @@ class AuraTaskServiceTest {
     }
 
     @Test
+    fun taskDeletionIsVisibleToRecreatedServiceWithSharedRepository() {
+        val repository = FakeTaskRepository()
+        val firstService = AuraTaskService(repository, clock)
+        val task = (firstService.create(NewAuraTask("Remove old account", source = "manual")) as TaskOperation.Success).value.task
+        assertEquals(TaskOperation.Success(true), firstService.delete(task.id))
+
+        val restartedService = AuraTaskService(repository, clock)
+        assertEquals(TaskOperation.Success(null), restartedService.find(task.id))
+        assertTrue((restartedService.list(AuraTaskStatus.PENDING) as TaskOperation.Success).value.isEmpty())
+    }
+
+    @Test
+    fun asyncTaskOperationsRunDatabaseCallsOnBackgroundExecutor() {
+        val callerThread = Thread.currentThread()
+        val repository = FakeTaskRepository()
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "AuraTaskDatabaseTest") }
+        val service = AuraTaskService(repository, clock, executor)
+        val finished = CountDownLatch(1)
+        var executedThread: Thread? = null
+        try {
+            service.createAsync(NewAuraTask("Submit invoice", source = "manual")) {
+                executedThread = Thread.currentThread()
+                finished.countDown()
+            }
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+            assertTrue(executedThread !== callerThread)
+            assertEquals("AuraTaskDatabaseTest", executedThread?.name)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun reminderSchedulingRequiresFutureTimeAndNotificationPermission() {
         assertEquals(ReminderEligibility.NOT_CONFIGURED, taskReminderEligibility(null, now, true))
         assertEquals(ReminderEligibility.INVALID_TIME, taskReminderEligibility(now, now, true))
         assertEquals(ReminderEligibility.PERMISSION_REQUIRED, taskReminderEligibility(now + 1, now, false))
         assertEquals(ReminderEligibility.READY, taskReminderEligibility(now + 1, now, true))
+    }
+
+    @Test
+    fun bootRecoverySchedulesFutureRemindersAndShowsMissedOnes() {
+        assertEquals(ReminderRestoreAction.NONE, reminderRestoreAction(null, now))
+        assertEquals(ReminderRestoreAction.SCHEDULE, reminderRestoreAction(now + 1, now))
+        assertEquals(ReminderRestoreAction.SHOW_OVERDUE, reminderRestoreAction(now, now))
+        assertEquals(ReminderRestoreAction.SHOW_OVERDUE, reminderRestoreAction(now - 1, now))
     }
 
     private class FakeTaskRepository : AuraTaskRepository {
@@ -139,5 +183,7 @@ class AuraTaskServiceTest {
             tasks[task.id] = task
             return true
         }
+
+        override fun delete(id: String): Boolean = tasks.remove(id) != null
     }
 }

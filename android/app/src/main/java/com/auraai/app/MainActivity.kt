@@ -67,6 +67,7 @@ import com.auraai.app.memory.SqliteAuraMemoryRepository
 import com.auraai.app.memory.MemoryMatchState
 import com.auraai.app.memory.memoryMatchState
 import com.auraai.app.tasks.AuraTask
+import com.auraai.app.persistence.AuraDatabaseExecutor
 import com.auraai.app.tasks.AuraTaskReminderScheduler
 import com.auraai.app.tasks.AuraTaskService
 import com.auraai.app.tasks.AuraTaskStatus
@@ -223,6 +224,12 @@ class MainActivity : AppCompatActivity() {
     private var redesignDialog by mutableStateOf<AuraFormDialogSpec?>(null)
     private lateinit var redesignAppActions: AuraAppActions
     private var redesignLists: Map<AuraDestination, AuraListState> = emptyMap()
+    private var memoryListResult: MemoryResult<List<AuraMemory>> = MemoryResult.Success(emptyList())
+    private var memoryListLoaded = false
+    private var memoryLoadGeneration = 0L
+    private var pendingTasksListState: AuraListState = AuraListState.Loading
+    private var completedTasksListState: AuraListState = AuraListState.Loading
+    private var taskLoadGeneration = 0L
     private var redesignScreenReading = AuraScreenReadingState()
     @Volatile
     private var screenReadGeneration = 0L
@@ -537,11 +544,13 @@ class MainActivity : AppCompatActivity() {
         auraMemoryRepository = SqliteAuraMemoryRepository(this)
         auraTaskService = AuraTaskService(auraMemoryRepository)
         auraTaskReminderScheduler = AuraTaskReminderScheduler(this)
+        loadFollowThroughTasks()
         schedulePendingTaskReminders()
         auraMemoryService = AuraMemoryService(
             repository = auraMemoryRepository,
             isMemoryEnabled = { AuraPreferences.isMemoryEnabled(this) }
         )
+        loadAuraMemories()
         auraAutomationRepository = SqliteAuraAutomationRepository(this)
         auraAutomationService = AuraAutomationService(
             repository = auraAutomationRepository,
@@ -1473,14 +1482,11 @@ class MainActivity : AppCompatActivity() {
         val focusSettings = usageLimitTool.getFocusModeSettings()
         val currentTime = LocalTime.now()
         val currentMinuteOfDay = currentTime.hour * 60 + currentTime.minute
-        val memoryLoad = runCatching { auraMemoryRepository.listEnabled() }
-        memoryLoad.exceptionOrNull()?.let { Log.e("AuraRedesign", "MEMORIES_LOAD_FAILED", it) }
-        val memories = memoryLoad.getOrNull().orEmpty()
+        val memoryLoadFailed = memoryListResult is MemoryResult.Failure
+        val memories = (memoryListResult as? MemoryResult.Success)?.value.orEmpty()
         val automationLoad = runCatching { auraAutomationRepository.list() }
         automationLoad.exceptionOrNull()?.let { Log.e("AuraRedesign", "AUTOMATIONS_LOAD_FAILED", it) }
         val automations = automationLoad.getOrNull().orEmpty()
-        val pendingTasksLoad = auraTaskService.list(AuraTaskStatus.PENDING)
-        val completedTasksLoad = auraTaskService.list(AuraTaskStatus.COMPLETED)
         val appearance = AuraAppearance(
             themeMode = when (AuraPreferences.getTheme(this)) {
                 AuraTheme.LIGHT -> RedesignThemeMode.Light
@@ -1539,7 +1545,9 @@ class MainActivity : AppCompatActivity() {
             enabled = AuraPreferences.isMemoryEnabled(this)
         )
         val loadedLists = redesignLists.toMutableMap()
-        loadedLists[AuraDestination.MemorySaved] = if (memoryLoad.isFailure) {
+        loadedLists[AuraDestination.MemorySaved] = if (!memoryListLoaded) {
+            AuraListState.Loading
+        } else if (memoryLoadFailed) {
             AuraListState.Error("Saved information could not be loaded.")
         } else if (!AuraPreferences.isMemoryEnabled(this)) {
             AuraListState.Empty("Local memory is turned off.")
@@ -1548,7 +1556,9 @@ class MainActivity : AppCompatActivity() {
         } else {
             AuraListState.Items(memoryItems)
         }
-        loadedLists[AuraDestination.MemoryPersonalContext] = if (memoryLoad.isFailure) {
+        loadedLists[AuraDestination.MemoryPersonalContext] = if (!memoryListLoaded) {
+            AuraListState.Loading
+        } else if (memoryLoadFailed) {
             AuraListState.Error("Personal context could not be loaded.")
         } else if (!AuraPreferences.isMemoryEnabled(this)) {
             AuraListState.Empty("Local memory is turned off.")
@@ -1561,7 +1571,9 @@ class MainActivity : AppCompatActivity() {
             if (personal.isEmpty()) AuraListState.Empty("No personal context has been saved.")
             else AuraListState.Items(personal)
         }
-        loadedLists[AuraDestination.MemoryPrivacy] = if (memoryLoad.isFailure) {
+        loadedLists[AuraDestination.MemoryPrivacy] = if (!memoryListLoaded) {
+            AuraListState.Loading
+        } else if (memoryLoadFailed) {
             AuraListState.Error("Memory privacy settings could not be loaded.")
         } else {
             AuraListState.Items(listOf(privacyItem))
@@ -1596,18 +1608,8 @@ class MainActivity : AppCompatActivity() {
                 )
                 }.let { if (it.isEmpty()) AuraListState.Empty("No completed automation runs yet.") else AuraListState.Items(it) }
         }
-        loadedLists[AuraDestination.FollowThrough] = when (pendingTasksLoad) {
-            is TaskOperation.Failure -> AuraListState.Error(pendingTasksLoad.message)
-            is TaskOperation.Success -> pendingTasksLoad.value
-                .map(::taskToListItem)
-                .let { if (it.isEmpty()) AuraListState.Empty("No pending tasks. Create one or use “task: …” in a command to review a suggestion.") else AuraListState.Items(it) }
-        }
-        loadedLists[AuraDestination.CompletedTasks] = when (completedTasksLoad) {
-            is TaskOperation.Failure -> AuraListState.Error(completedTasksLoad.message)
-            is TaskOperation.Success -> completedTasksLoad.value
-                .map(::taskToListItem)
-                .let { if (it.isEmpty()) AuraListState.Empty("Completed tasks will appear here.") else AuraListState.Items(it) }
-        }
+        loadedLists[AuraDestination.FollowThrough] = pendingTasksListState
+        loadedLists[AuraDestination.CompletedTasks] = completedTasksListState
         redesignLists = loadedLists
         val permissions = listOf(
             PermissionItem(PermissionId.Microphone, if (microphoneGranted) PermissionStatus.Granted else PermissionStatus.NotGranted),
@@ -1649,13 +1651,13 @@ class MainActivity : AppCompatActivity() {
                         companionModeActive
                     ),
                     AuraDestination.Memory to AuraRowInfo(
-                        if (memoryLoad.isSuccess) "${memories.size} saved" else null
+                        if (memoryListLoaded && memoryListResult is MemoryResult.Success) "${memories.size} saved" else null
                     ),
                     AuraDestination.Automations to AuraRowInfo(
                         if (automationLoad.isSuccess) "${automations.size} routines" else null
                     ),
                     AuraDestination.FollowThrough to AuraRowInfo(
-                        (pendingTasksLoad as? TaskOperation.Success)?.value?.size?.let { "$it pending" }
+                        (pendingTasksListState as? AuraListState.Items)?.items?.size?.let { "$it pending" }
                     ),
                     AuraDestination.Accessibility to AuraRowInfo(
                         if (accessibilityEnabled) "Enabled" else "Off",
@@ -1717,9 +1719,9 @@ class MainActivity : AppCompatActivity() {
                 endTime = focusSettings.endMinutes?.let(::formatMinutesOfDay).orEmpty()
             ),
             memoryHub = AuraMemoryHubState(
-                personalContext = if (memoryLoad.isFailure) null else
+                personalContext = if (!memoryListLoaded || memoryLoadFailed) null else
                     personalMemoryCount.takeIf { it > 0 }?.let { "$it saved" },
-                saved = if (memoryLoad.isSuccess) "${listedMemories.size} saved" else null,
+                saved = if (memoryListLoaded && memoryListResult is MemoryResult.Success) "${listedMemories.size} saved" else null,
                 privacy = if (AuraPreferences.isMemoryEnabled(this)) "On-device memory is on" else "Off"
             ),
             automationsHub = AuraAutomationsHubState(
@@ -1770,11 +1772,13 @@ class MainActivity : AppCompatActivity() {
         val pendingTaskMenus = listOf(
             AuraItemMenu("Edit task") { id -> editFollowThroughTask(id) },
             AuraItemMenu("Mark complete") { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.COMPLETED) },
-            AuraItemMenu("Dismiss", destructive = true) { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.DISMISSED) }
+            AuraItemMenu("Dismiss", destructive = true) { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.DISMISSED) },
+            AuraItemMenu("Delete", destructive = true) { id -> confirmDeleteFollowThroughTask(id) }
         )
         val completedTaskMenus = listOf(
             AuraItemMenu("Reopen task") { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.PENDING) },
-            AuraItemMenu("Dismiss", destructive = true) { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.DISMISSED) }
+            AuraItemMenu("Dismiss", destructive = true) { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.DISMISSED) },
+            AuraItemMenu("Delete", destructive = true) { id -> confirmDeleteFollowThroughTask(id) }
         )
         val memoryLists = listOf(AuraDestination.MemorySaved, AuraDestination.MemoryPersonalContext)
         val automationLists = listOf(AuraDestination.AutomationTriggers, AuraDestination.AutomationRoutines)
@@ -1797,6 +1801,7 @@ class MainActivity : AppCompatActivity() {
                     onToggle = { id, enabled ->
                         if (id == "memory-enabled") {
                             AuraPreferences.setMemoryEnabled(this@MainActivity, enabled)
+                            loadAuraMemories()
                             refreshRedesignApp()
                         }
                     },
@@ -1860,22 +1865,27 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this, "Use a valid local date and time: yyyy-MM-dd HH:mm.", Toast.LENGTH_LONG).show()
                     return@AuraFormDialogSpec
                 }
-                when (val result = auraTaskService.create(
+                auraTaskService.createAsync(
                     NewAuraTask(
                         title = title,
                         dueAt = dueAt,
                         source = "Aura voice/text command",
                         sourceContext = input
                     )
-                )) {
-                    is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                    is TaskOperation.Success -> {
-                        if (result.value.alreadyExisted) {
-                            Toast.makeText(this, "An identical pending task already exists.", Toast.LENGTH_LONG).show()
-                        } else {
-                            Toast.makeText(this, "Task saved. You can add a reminder from the task details.", Toast.LENGTH_LONG).show()
+                ) { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                            is TaskOperation.Success -> {
+                                if (result.value.alreadyExisted) {
+                                    Toast.makeText(this, "An identical pending task already exists.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(this, "Task saved. You can add a reminder from the task details.", Toast.LENGTH_LONG).show()
+                                }
+                                loadFollowThroughTasks()
+                            }
                         }
-                        refreshRedesignApp()
                     }
                 }
             }
@@ -1925,7 +1935,7 @@ class MainActivity : AppCompatActivity() {
                     return@AuraFormDialogSpec
                 }
                 if (existing == null) {
-                    when (val result = auraTaskService.create(
+                    auraTaskService.createAsync(
                         NewAuraTask(
                             title = title,
                             description = description,
@@ -1934,15 +1944,20 @@ class MainActivity : AppCompatActivity() {
                             sourceContext = sourceContext,
                             reminderAt = reminderAt
                         )
-                    )) {
-                        is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                        is TaskOperation.Success -> {
-                            if (result.value.alreadyExisted) {
-                                Toast.makeText(this, "An identical pending task already exists.", Toast.LENGTH_LONG).show()
-                            } else {
-                                scheduleTaskReminder(result.value.task)
+                    ) { result ->
+                        runOnUiThread {
+                            if (isDestroyedForAura) return@runOnUiThread
+                            when (result) {
+                                is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                                is TaskOperation.Success -> {
+                                    if (result.value.alreadyExisted) {
+                                        Toast.makeText(this, "An identical pending task already exists.", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        scheduleTaskReminder(result.value.task)
+                                    }
+                                    loadFollowThroughTasks()
+                                }
                             }
-                            refreshRedesignApp()
                         }
                     }
                 } else {
@@ -1952,12 +1967,17 @@ class MainActivity : AppCompatActivity() {
                         dueAt = dueAt,
                         reminderAt = reminderAt
                     )
-                    when (val result = auraTaskService.update(updated)) {
-                        is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                        is TaskOperation.Success -> {
-                            if (result.value) scheduleTaskReminder(updated)
-                            else Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_LONG).show()
-                            refreshRedesignApp()
+                    auraTaskService.updateAsync(updated) { result ->
+                        runOnUiThread {
+                            if (isDestroyedForAura) return@runOnUiThread
+                            when (result) {
+                                is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                                is TaskOperation.Success -> {
+                                    if (result.value) scheduleTaskReminder(updated)
+                                    else Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_LONG).show()
+                                    loadFollowThroughTasks()
+                                }
+                            }
                         }
                     }
                 }
@@ -1966,31 +1986,73 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showFollowThroughTaskDetails(id: String) {
-        when (val result = auraTaskService.find(id)) {
-            is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-            is TaskOperation.Success -> result.value?.let(::showFollowThroughTaskEditor)
-                ?: Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
+        auraTaskService.findAsync(id) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    is TaskOperation.Success -> result.value?.let(::showFollowThroughTaskEditor)
+                        ?: Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
+                }
+            }
         }
     }
 
     private fun editFollowThroughTask(id: String) = showFollowThroughTaskDetails(id)
 
-    private fun updateFollowThroughTaskStatus(id: String, status: AuraTaskStatus) {
-        when (val result = auraTaskService.find(id)) {
-            is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-            is TaskOperation.Success -> {
-                val task = result.value ?: run {
-                    Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
-                    refreshRedesignApp()
-                    return
+    private fun confirmDeleteFollowThroughTask(id: String) {
+        redesignDialog = AuraFormDialogSpec(
+            title = "Delete this task?",
+            message = "This permanently removes the task and its reminder from this device.",
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = {
+                auraTaskService.deleteAsync(id) { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                            is TaskOperation.Success -> {
+                                if (result.value) {
+                                    auraTaskReminderScheduler.cancel(id)
+                                } else {
+                                    Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
+                                }
+                                loadFollowThroughTasks()
+                            }
+                        }
+                    }
                 }
-                when (val update = auraTaskService.update(
-                    task.copy(status = status, reminderAt = if (status == AuraTaskStatus.PENDING) task.reminderAt else null)
-                )) {
-                    is TaskOperation.Failure -> Toast.makeText(this, update.message, Toast.LENGTH_LONG).show()
+            }
+        )
+    }
+
+    private fun updateFollowThroughTaskStatus(id: String, status: AuraTaskStatus) {
+        auraTaskService.findAsync(id) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                     is TaskOperation.Success -> {
-                        auraTaskReminderScheduler.cancel(id)
-                        refreshRedesignApp()
+                        val task = result.value ?: run {
+                            Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
+                            loadFollowThroughTasks()
+                            return@runOnUiThread
+                        }
+                        auraTaskService.updateAsync(
+                            task.copy(status = status, reminderAt = if (status == AuraTaskStatus.PENDING) task.reminderAt else null)
+                        ) { update ->
+                            runOnUiThread {
+                                if (isDestroyedForAura) return@runOnUiThread
+                                when (update) {
+                                    is TaskOperation.Failure -> Toast.makeText(this, update.message, Toast.LENGTH_LONG).show()
+                                    is TaskOperation.Success -> {
+                                        if (update.value) auraTaskReminderScheduler.cancel(id)
+                                        loadFollowThroughTasks()
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2039,15 +2101,66 @@ class MainActivity : AppCompatActivity() {
 
     private fun schedulePendingTaskReminders() {
         if (!::auraTaskService.isInitialized || !::auraTaskReminderScheduler.isInitialized) return
-        when (val result = auraTaskService.list(AuraTaskStatus.PENDING)) {
-            is TaskOperation.Failure -> Log.e("AuraTasks", "TASK_REMINDERS_LOAD_FAILED: ${result.message}")
-            is TaskOperation.Success -> result.value.forEach { task ->
-                if (task.reminderAt != null && task.reminderAt > System.currentTimeMillis()) {
-                    val scheduled = auraTaskReminderScheduler.schedule(task)
-                    if (scheduled == ReminderScheduleResult.UNAVAILABLE) {
-                        Log.e("AuraTasks", "TASK_REMINDER_SCHEDULE_FAILED task=${task.id}")
+        auraTaskService.listAsync(AuraTaskStatus.PENDING) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is TaskOperation.Failure ->
+                        Log.e("AuraTasks", "TASK_REMINDERS_LOAD_FAILED: ${result.message}")
+                    is TaskOperation.Success -> result.value.forEach { task ->
+                        if (task.reminderAt != null && task.reminderAt > System.currentTimeMillis()) {
+                            val scheduled = auraTaskReminderScheduler.schedule(task)
+                            if (scheduled == ReminderScheduleResult.UNAVAILABLE) {
+                                Log.e("AuraTasks", "TASK_REMINDER_SCHEDULE_FAILED task=${task.id}")
+                            }
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    private fun loadFollowThroughTasks() {
+        if (!::auraTaskService.isInitialized || isDestroyedForAura) return
+        val generation = ++taskLoadGeneration
+        auraTaskService.listAsync(AuraTaskStatus.PENDING) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura || generation != taskLoadGeneration) return@runOnUiThread
+                pendingTasksListState = taskListState(result, "No pending tasks. Create one or use “task: …” in a command to review a suggestion.")
+                refreshRedesignApp()
+            }
+        }
+        auraTaskService.listAsync(AuraTaskStatus.COMPLETED) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura || generation != taskLoadGeneration) return@runOnUiThread
+                completedTasksListState = taskListState(result, "Completed tasks will appear here.")
+                refreshRedesignApp()
+            }
+        }
+    }
+
+    private fun taskListState(
+        result: TaskOperation<List<AuraTask>>,
+        emptyMessage: String
+    ): AuraListState = when (result) {
+        is TaskOperation.Failure -> AuraListState.Error(result.message)
+        is TaskOperation.Success -> result.value
+            .map(::taskToListItem)
+            .let { if (it.isEmpty()) AuraListState.Empty(emptyMessage) else AuraListState.Items(it) }
+    }
+
+    private fun loadAuraMemories() {
+        if (!::auraMemoryService.isInitialized || isDestroyedForAura) return
+        val generation = ++memoryLoadGeneration
+        auraMemoryService.listAsync { result ->
+            runOnUiThread {
+                if (isDestroyedForAura || generation != memoryLoadGeneration) return@runOnUiThread
+                memoryListResult = result
+                memoryListLoaded = true
+                if (result is MemoryResult.Failure) {
+                    Log.e("AuraRedesign", "MEMORIES_LOAD_FAILED: ${result.message}")
+                }
+                refreshRedesignApp()
             }
         }
     }
@@ -2066,19 +2179,30 @@ class MainActivity : AppCompatActivity() {
             confirmLabel = if (memory == null) "Save" else "Update",
             onConfirm = { values ->
                 val content = values.firstOrNull().orEmpty().trim()
-                val result = if (memory == null) {
-                    auraMemoryService.create(
+                val onResult: (MemoryResult<*>) -> Unit = { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is MemoryResult.Success<*> -> {
+                                loadAuraMemories()
+                                refreshRedesignApp()
+                            }
+                            is MemoryResult.Disabled ->
+                                Toast.makeText(this, "Turn on local memory before saving or editing information.", Toast.LENGTH_LONG).show()
+                            is MemoryResult.Failure ->
+                                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                if (memory == null) {
+                    auraMemoryService.createAsync(
                         content = content,
                         source = "settings",
-                        category = if (personalContext) "personal" else "saved"
+                        category = if (personalContext) "personal" else "saved",
+                        callback = onResult
                     )
                 } else {
-                    auraMemoryService.edit(memory.id, content, memory.category)
-                }
-                when (result) {
-                    is MemoryResult.Success<*> -> refreshRedesignApp()
-                    is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory before saving or editing information.", Toast.LENGTH_LONG).show()
-                    is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    auraMemoryService.editAsync(memory.id, content, memory.category, onResult)
                 }
             }
         )
@@ -2086,10 +2210,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun editRedesignMemory(id: String) {
         val memoryId = id.toLongOrNull() ?: return
-        when (val result = auraMemoryService.get(memoryId)) {
-            is MemoryResult.Success -> result.value?.let { showRedesignMemoryEditor(it) }
-            is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory to edit saved information.", Toast.LENGTH_LONG).show()
-            is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+        auraMemoryService.getAsync(memoryId) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is MemoryResult.Success -> result.value?.let { showRedesignMemoryEditor(it) }
+                        ?: Toast.makeText(this, "That memory no longer exists.", Toast.LENGTH_SHORT).show()
+                    is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory to edit saved information.", Toast.LENGTH_LONG).show()
+                    is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -2101,13 +2231,18 @@ class MainActivity : AppCompatActivity() {
             confirmLabel = "Forget",
             destructive = true,
             onConfirm = {
-                when (val result = auraMemoryService.delete(memoryId)) {
-                    is MemoryResult.Success -> {
-                        if (!result.value) Toast.makeText(this, "That memory no longer exists.", Toast.LENGTH_SHORT).show()
-                        refreshRedesignApp()
+                auraMemoryService.deleteAsync(memoryId) { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is MemoryResult.Success -> {
+                                if (!result.value) Toast.makeText(this, "That memory no longer exists.", Toast.LENGTH_SHORT).show()
+                                loadAuraMemories()
+                            }
+                            is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory to remove saved information.", Toast.LENGTH_LONG).show()
+                            is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        }
                     }
-                    is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory to remove saved information.", Toast.LENGTH_LONG).show()
-                    is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                 }
             }
         )
@@ -2120,13 +2255,22 @@ class MainActivity : AppCompatActivity() {
             confirmLabel = "Clear all",
             destructive = true,
             onConfirm = {
-                try {
-                    val deletedCount = auraMemoryRepository.clear()
-                    Toast.makeText(this, "Cleared $deletedCount saved items.", Toast.LENGTH_SHORT).show()
-                    refreshRedesignApp()
-                } catch (exception: RuntimeException) {
-                    Log.e("AuraRedesign", "MEMORIES_CLEAR_FAILED", exception)
-                    Toast.makeText(this, "Saved information could not be cleared.", Toast.LENGTH_LONG).show()
+                auraMemoryService.clearAsync { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is MemoryResult.Success -> {
+                                Toast.makeText(this, "Cleared ${result.value} saved items.", Toast.LENGTH_SHORT).show()
+                                loadAuraMemories()
+                            }
+                            is MemoryResult.Disabled ->
+                                Toast.makeText(this, "Turn on local memory before clearing saved information.", Toast.LENGTH_LONG).show()
+                            is MemoryResult.Failure -> {
+                                Log.e("AuraRedesign", "MEMORIES_CLEAR_FAILED: ${result.message}")
+                                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
                 }
             }
         )
@@ -2421,6 +2565,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         resumeAudioAfterInterruption("activity-resume")
+        loadAuraMemories()
+        loadFollowThroughTasks()
         schedulePendingTaskReminders()
         refreshRedesignApp()
     }
@@ -2458,7 +2604,7 @@ class MainActivity : AppCompatActivity() {
         flashlightTool.release()
         speechTool.release()
         voiceInputTool.release()
-        auraMemoryRepository.close()
+        AuraDatabaseExecutor.execute { auraMemoryRepository.close() }
         auraAutomationRepository.close()
         super.onDestroy()
     }
@@ -4898,28 +5044,46 @@ class MainActivity : AppCompatActivity() {
             message = content,
             confirmLabel = "Remember",
             onConfirm = {
-                when (val result = auraMemoryService.create(content, source = "user_command")) {
-                    is MemoryResult.Success -> renderState(AssistantUiState.Success("I will remember that."))
-                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
-                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                auraMemoryService.createAsync(content, source = "user_command") { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is MemoryResult.Success -> {
+                                loadAuraMemories()
+                                renderState(AssistantUiState.Success("I will remember that."))
+                            }
+                            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
+                            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                        }
+                    }
                 }
             }
         )
     }
 
     private fun searchMemories(query: String) {
-        when (val result = auraMemoryService.search(query)) {
-            is MemoryResult.Success -> showMemoryResults(result.value, query)
-            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to search memories."))
-            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        auraMemoryService.searchAsync(query) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is MemoryResult.Success -> showMemoryResults(result.value, query)
+                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to search memories."))
+                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                }
+            }
         }
     }
 
     private fun listMemories() {
-        when (val result = auraMemoryService.list()) {
-            is MemoryResult.Success -> showMemoryResults(result.value, null)
-            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to view memories."))
-            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+        auraMemoryService.listAsync { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is MemoryResult.Success -> showMemoryResults(result.value, null)
+                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to view memories."))
+                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                }
+            }
         }
     }
 
@@ -4933,24 +5097,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestForgetMemory(query: String) {
-        when (val result = auraMemoryService.search(query)) {
-            is MemoryResult.Success -> when (memoryMatchState(result.value)) {
-                MemoryMatchState.NO_MATCH -> renderState(AssistantUiState.Success("I could not find a memory matching $query."))
-                MemoryMatchState.UNIQUE -> confirmForgetMemory(result.value.single())
-                MemoryMatchState.AMBIGUOUS -> {
-                    pendingMemoryChoices = result.value
-                    val availableChoices = minOf(result.value.size, 5)
-                    val choicePrompt = if (availableChoices == 1) "Say first" else "Say first through ${choiceWord(availableChoices)}"
-                    val prompt = "I found ${result.value.size} matching memories. $choicePrompt to choose, or enter the memory text, cancel, or repeat."
-                    val displayMessage = result.value.mapIndexed { index, memory ->
-                        "${index + 1}. ${memory.content}"
-                    }.joinToString(separator = "\n", prefix = "Choose a memory to forget:\n\n")
-                    voiceDialogueState = VoiceDialogueState.AwaitingMemoryChoice(prompt, result.value.size)
-                    renderDialoguePrompt(prompt, displayMessage)
+        auraMemoryService.searchAsync(query) { result ->
+            runOnUiThread {
+                if (isDestroyedForAura) return@runOnUiThread
+                when (result) {
+                    is MemoryResult.Success -> when (memoryMatchState(result.value)) {
+                        MemoryMatchState.NO_MATCH -> renderState(AssistantUiState.Success("I could not find a memory matching $query."))
+                        MemoryMatchState.UNIQUE -> confirmForgetMemory(result.value.single())
+                        MemoryMatchState.AMBIGUOUS -> {
+                            pendingMemoryChoices = result.value
+                            val availableChoices = minOf(result.value.size, 5)
+                            val choicePrompt = if (availableChoices == 1) "Say first" else "Say first through ${choiceWord(availableChoices)}"
+                            val prompt = "I found ${result.value.size} matching memories. $choicePrompt to choose, or enter the memory text, cancel, or repeat."
+                            val displayMessage = result.value.mapIndexed { index, memory ->
+                                "${index + 1}. ${memory.content}"
+                            }.joinToString(separator = "\n", prefix = "Choose a memory to forget:\n\n")
+                            voiceDialogueState = VoiceDialogueState.AwaitingMemoryChoice(prompt, result.value.size)
+                            renderDialoguePrompt(prompt, displayMessage)
+                        }
+                    }
+                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to forget a memory."))
+                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
                 }
             }
-            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to forget a memory."))
-            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
         }
     }
 
@@ -4960,10 +5129,18 @@ class MainActivity : AppCompatActivity() {
             message = memory.content,
             confirmLabel = "Forget",
             onConfirm = {
-                when (val result = auraMemoryService.delete(memory.id)) {
-                    is MemoryResult.Success -> renderState(AssistantUiState.Success(if (result.value) "I forgot that memory." else "That memory was already removed."))
-                    MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
-                    is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                auraMemoryService.deleteAsync(memory.id) { result ->
+                    runOnUiThread {
+                        if (isDestroyedForAura) return@runOnUiThread
+                        when (result) {
+                            is MemoryResult.Success -> {
+                                loadAuraMemories()
+                                renderState(AssistantUiState.Success(if (result.value) "I forgot that memory." else "That memory was already removed."))
+                            }
+                            MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
+                            is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
+                        }
+                    }
                 }
             }
         )

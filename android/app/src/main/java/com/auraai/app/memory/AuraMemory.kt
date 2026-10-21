@@ -1,5 +1,8 @@
 package com.auraai.app.memory
 
+import com.auraai.app.persistence.AuraDatabaseExecutor
+import java.util.concurrent.Executor
+
 data class AuraMemory(
     val id: Long,
     val content: String,
@@ -49,7 +52,10 @@ sealed interface MemoryResult<out T> {
 class AuraMemoryService(
     private val repository: AuraMemoryRepository,
     private val isMemoryEnabled: () -> Boolean,
-    private val clock: () -> Long = System::currentTimeMillis
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val ioExecutor: Executor = Executor { operation ->
+        AuraDatabaseExecutor.execute(operation::run)
+    }
 ) {
     fun create(content: String, source: String, category: String? = null, confidence: Float = 0.95f): MemoryResult<AuraMemory> {
         if (!isMemoryEnabled()) return MemoryResult.Disabled
@@ -105,6 +111,36 @@ class AuraMemoryService(
         return runCatching { repository.clear() }
             .fold({ MemoryResult.Success(it) }, { MemoryResult.Failure("I could not clear local memories.") })
     }
+
+    fun createAsync(
+        content: String,
+        source: String,
+        category: String? = null,
+        confidence: Float = 0.95f,
+        callback: (MemoryResult<AuraMemory>) -> Unit
+    ) = ioExecutor.execute { callback(create(content, source, category, confidence)) }
+
+    fun searchAsync(query: String, callback: (MemoryResult<List<AuraMemory>>) -> Unit) =
+        ioExecutor.execute { callback(search(query)) }
+
+    fun listAsync(callback: (MemoryResult<List<AuraMemory>>) -> Unit) =
+        ioExecutor.execute { callback(list()) }
+
+    fun getAsync(id: Long, callback: (MemoryResult<AuraMemory?>) -> Unit) =
+        ioExecutor.execute { callback(get(id)) }
+
+    fun editAsync(
+        id: Long,
+        content: String,
+        category: String?,
+        callback: (MemoryResult<Boolean>) -> Unit
+    ) = ioExecutor.execute { callback(edit(id, content, category)) }
+
+    fun deleteAsync(id: Long, callback: (MemoryResult<Boolean>) -> Unit) =
+        ioExecutor.execute { callback(delete(id)) }
+
+    fun clearAsync(callback: (MemoryResult<Int>) -> Unit) =
+        ioExecutor.execute { callback(clear()) }
 
     companion object {
         const val MAX_CONTENT_LENGTH = 2_000

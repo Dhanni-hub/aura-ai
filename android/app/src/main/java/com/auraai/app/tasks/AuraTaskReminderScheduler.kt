@@ -12,6 +12,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.auraai.app.MainActivity
 import com.auraai.app.memory.SqliteAuraMemoryRepository
+import com.auraai.app.persistence.AuraDatabaseExecutor
 
 enum class ReminderScheduleResult {
     SCHEDULED,
@@ -39,19 +40,34 @@ class AuraTaskReminderScheduler(context: Context) {
                 cancel(task.id)
                 return ReminderScheduleResult.NOT_CONFIGURED
             }
-            ReminderEligibility.PERMISSION_REQUIRED -> return ReminderScheduleResult.PERMISSION_REQUIRED
-            ReminderEligibility.INVALID_TIME -> return ReminderScheduleResult.INVALID_TIME
+            ReminderEligibility.PERMISSION_REQUIRED -> {
+                cancel(task.id)
+                return ReminderScheduleResult.PERMISSION_REQUIRED
+            }
+            ReminderEligibility.INVALID_TIME -> {
+                cancel(task.id)
+                return ReminderScheduleResult.INVALID_TIME
+            }
             ReminderEligibility.READY -> Unit
         }
         val manager = alarmManager ?: return ReminderScheduleResult.UNAVAILABLE
-        manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, task.reminderAt!!, reminderIntent(task.id))
-        return ReminderScheduleResult.SCHEDULED
+        return try {
+            manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, task.reminderAt!!, reminderIntent(task.id))
+            ReminderScheduleResult.SCHEDULED
+        } catch (exception: SecurityException) {
+            android.util.Log.e("AuraTasks", "TASK_REMINDER_SCHEDULE_FAILED task=${task.id} reason=permission", exception)
+            ReminderScheduleResult.UNAVAILABLE
+        } catch (exception: IllegalArgumentException) {
+            android.util.Log.e("AuraTasks", "TASK_REMINDER_SCHEDULE_FAILED task=${task.id} reason=invalid-parameters", exception)
+            ReminderScheduleResult.UNAVAILABLE
+        }
     }
 
     fun cancel(taskId: String): ReminderScheduleResult {
         val pendingIntent = reminderIntent(taskId)
         alarmManager?.cancel(pendingIntent)
         pendingIntent.cancel()
+        NotificationManagerCompat.from(appContext).cancel(taskId.hashCode())
         return ReminderScheduleResult.CANCELLED
     }
 
@@ -142,37 +158,51 @@ class AuraTaskReminderScheduler(context: Context) {
 class AuraTaskReminderReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val taskId = intent.getStringExtra(AuraTaskReminderScheduler.EXTRA_TASK_ID) ?: return
-        val repository = SqliteAuraMemoryRepository(context)
-        val scheduler = AuraTaskReminderScheduler(context)
-        try {
-            when (intent.action) {
-                AuraTaskReminderScheduler.ACTION_SHOW_REMINDER -> {
-                    val task = repository.find(taskId) ?: return
-                    if (task.status == AuraTaskStatus.PENDING && task.reminderAt != null) {
-                        if (!AuraTaskReminderScheduler.postReminder(context, task)) {
-                            android.util.Log.w("AuraTasks", "TASK_REMINDER_NOT_SHOWN task=$taskId reason=notifications-disabled")
+        val pendingResult = goAsync()
+        AuraDatabaseExecutor.execute {
+            val repository = SqliteAuraMemoryRepository(context)
+            val scheduler = AuraTaskReminderScheduler(context)
+            try {
+                when (intent.action) {
+                    AuraTaskReminderScheduler.ACTION_SHOW_REMINDER -> {
+                        val task = repository.find(taskId) ?: return@execute
+                        if (task.status == AuraTaskStatus.PENDING && task.reminderAt != null) {
+                            if (task.reminderAt > System.currentTimeMillis()) {
+                                val result = scheduler.schedule(task)
+                                if (result != ReminderScheduleResult.SCHEDULED) {
+                                    android.util.Log.w("AuraTasks", "TASK_REMINDER_RESCHEDULE_FAILED task=$taskId result=$result")
+                                }
+                            } else if (!AuraTaskReminderScheduler.postReminder(context, task)) {
+                                android.util.Log.w("AuraTasks", "TASK_REMINDER_NOT_SHOWN task=$taskId reason=notifications-disabled")
+                            }
                         }
                     }
+                    AuraTaskReminderScheduler.ACTION_COMPLETE_TASK,
+                    AuraTaskReminderScheduler.ACTION_DISMISS_REMINDER -> {
+                        val task = repository.find(taskId) ?: return@execute
+                        val status = if (intent.action == AuraTaskReminderScheduler.ACTION_COMPLETE_TASK) {
+                            AuraTaskStatus.COMPLETED
+                        } else {
+                            AuraTaskStatus.DISMISSED
+                        }
+                        if (!repository.update(task.copy(status = status, reminderAt = null))) {
+                            android.util.Log.w("AuraTasks", "TASK_REMINDER_ACTION_IGNORED task=$taskId reason=task-changed")
+                        }
+                        scheduler.cancel(taskId)
+                        NotificationManagerCompat.from(context).cancel(taskId.hashCode())
+                    }
                 }
-                AuraTaskReminderScheduler.ACTION_COMPLETE_TASK,
-                AuraTaskReminderScheduler.ACTION_DISMISS_REMINDER -> {
-                    val task = repository.find(taskId) ?: return
-                    val status = if (intent.action == AuraTaskReminderScheduler.ACTION_COMPLETE_TASK) {
-                        AuraTaskStatus.COMPLETED
-                    } else {
-                        AuraTaskStatus.DISMISSED
-                    }
-                    if (!repository.update(task.copy(status = status, reminderAt = null))) {
-                        android.util.Log.w("AuraTasks", "TASK_REMINDER_ACTION_IGNORED task=$taskId reason=task-changed")
-                    }
-                    scheduler.cancel(taskId)
-                    NotificationManagerCompat.from(context).cancel(taskId.hashCode())
+            } catch (exception: RuntimeException) {
+                android.util.Log.e("AuraTasks", "TASK_REMINDER_ACTION_FAILED task=$taskId action=${intent.action}", exception)
+            } finally {
+                try {
+                    repository.close()
+                } catch (exception: RuntimeException) {
+                    android.util.Log.e("AuraTasks", "TASK_REMINDER_DATABASE_CLOSE_FAILED task=$taskId", exception)
+                } finally {
+                    pendingResult.finish()
                 }
             }
-        } catch (exception: RuntimeException) {
-            android.util.Log.e("AuraTasks", "TASK_REMINDER_ACTION_FAILED task=$taskId action=${intent.action}", exception)
-        } finally {
-            repository.close()
         }
     }
 }
@@ -180,20 +210,39 @@ class AuraTaskReminderReceiver : android.content.BroadcastReceiver() {
 class AuraTaskBootReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
-        val repository = SqliteAuraMemoryRepository(context)
-        try {
-            repository.list(AuraTaskStatus.PENDING).forEach { task ->
-                if (task.reminderAt != null && task.reminderAt > System.currentTimeMillis()) {
-                    val result = AuraTaskReminderScheduler(context).schedule(task)
-                    if (result == ReminderScheduleResult.UNAVAILABLE) {
-                        android.util.Log.e("AuraTasks", "TASK_REMINDER_RESTORE_FAILED task=${task.id}")
+        val pendingResult = goAsync()
+        AuraDatabaseExecutor.execute {
+            val repository = SqliteAuraMemoryRepository(context)
+            try {
+                val now = System.currentTimeMillis()
+                val scheduler = AuraTaskReminderScheduler(context)
+                repository.list(AuraTaskStatus.PENDING).forEach { task ->
+                    when (reminderRestoreAction(task.reminderAt, now)) {
+                        ReminderRestoreAction.NONE -> Unit
+                        ReminderRestoreAction.SCHEDULE -> {
+                            val result = scheduler.schedule(task)
+                            if (result != ReminderScheduleResult.SCHEDULED) {
+                                android.util.Log.w("AuraTasks", "TASK_REMINDER_RESTORE_FAILED task=${task.id} result=$result")
+                            }
+                        }
+                        ReminderRestoreAction.SHOW_OVERDUE -> {
+                            if (!AuraTaskReminderScheduler.postReminder(context, task)) {
+                                android.util.Log.w("AuraTasks", "TASK_OVERDUE_REMINDER_NOT_SHOWN task=${task.id} reason=notifications-disabled")
+                            }
+                        }
                     }
                 }
+            } catch (exception: RuntimeException) {
+                android.util.Log.e("AuraTasks", "TASK_REMINDERS_RESTORE_FAILED", exception)
+            } finally {
+                try {
+                    repository.close()
+                } catch (exception: RuntimeException) {
+                    android.util.Log.e("AuraTasks", "TASK_REMINDER_DATABASE_CLOSE_FAILED", exception)
+                } finally {
+                    pendingResult.finish()
+                }
             }
-        } catch (exception: RuntimeException) {
-            android.util.Log.e("AuraTasks", "TASK_REMINDERS_RESTORE_FAILED", exception)
-        } finally {
-            repository.close()
         }
     }
 }

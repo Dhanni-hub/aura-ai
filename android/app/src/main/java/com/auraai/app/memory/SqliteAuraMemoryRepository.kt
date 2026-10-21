@@ -137,6 +137,9 @@ class SqliteAuraMemoryRepository(context: Context) : SQLiteOpenHelper(
             arrayOf(task.id)
         ) > 0
 
+    override fun delete(id: String): Boolean =
+        writableDatabase.delete(TABLE_TASKS, "$TASK_ID = ?", arrayOf(id)) > 0
+
     private fun findDuplicateTask(database: SQLiteDatabase, title: String): AuraTask? {
         database.query(
             TABLE_TASKS,
