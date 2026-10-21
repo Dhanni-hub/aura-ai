@@ -54,6 +54,7 @@ class AuraScreen(
     onCancelAccessibility: () -> Unit,
     onStartVoiceInput: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
     private val onAppSelected: (LaunchableApp) -> Unit,
     private val onContactSelected: (ContactMatch) -> Unit
 ) {
@@ -68,7 +69,14 @@ class AuraScreen(
     private val textColor = if (isDarkMode) Color.WHITE else Color.rgb(31, 34, 49)
     private val mutedTextColor = if (isDarkMode) Color.WHITE else Color.rgb(91, 96, 116)
     private val backgroundColor = if (isDarkMode) Color.BLACK else Color.rgb(237, 242, 250)
-    private val orbView = AuraOrbView(context)
+    private val companionModeStatus = TextView(context).apply {
+        textSize = sp(13f)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        visibility = View.GONE
+        setTextColor(if (isDarkMode) Color.rgb(151, 235, 213) else Color.rgb(30, 112, 93))
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+    }
 
     private fun dp(value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
 
@@ -129,14 +137,36 @@ class AuraScreen(
         text = "Tap to Talk"
         textSize = sp(17f)
         gravity = Gravity.CENTER
-        background = null
-        setTextColor(textColor)
+        background = rounded(if (isDarkMode) Color.rgb(207, 249, 238) else Color.rgb(42, 117, 206), 16f)
+        setTextColor(if (isDarkMode) Color.rgb(8, 28, 34) else Color.WHITE)
         typeface = Typeface.DEFAULT_BOLD
         isAllCaps = false
+        minHeight = dp(56)
         setOnClickListener { onStartVoiceInput() }
     }
 
     private val settingsButton = iconButton(R.drawable.ic_settings, "Open Settings") { onOpenSettings() }
+    private val accessibilityCardStatus = TextView(context).apply {
+        textSize = sp(12f)
+        setTextColor(mutedTextColor)
+        maxLines = 2
+        text = "Screen Reading requires Aura AccessibilityService."
+    }
+    private val accessibilityButton = Button(context).apply {
+        text = "Accessibility settings"
+        textSize = sp(13f)
+        isAllCaps = false
+        background = rounded(surfaceColor, 12f)
+        setTextColor(textColor)
+        setOnClickListener { onOpenAccessibilitySettings() }
+    }
+    private val activationHeadline = TextView(context).apply {
+        text = "Ready when you are"
+        textSize = sp(24f)
+        typeface = Typeface.DEFAULT_BOLD
+        gravity = Gravity.CENTER
+        setTextColor(if (isDarkMode) Color.WHITE else Color.rgb(31, 34, 49))
+    }
 
     private val appChoiceTitle = promptTitle("Choose an app")
     private val appChoiceContainer = choiceContainer()
@@ -238,14 +268,6 @@ class AuraScreen(
             addView(settingsButton, LinearLayout.LayoutParams(dp(52), dp(52)))
         }
 
-        val hintText = TextView(context).apply {
-            text = "A quiet space for your next thought"
-            textSize = sp(14f)
-            gravity = Gravity.CENTER
-            setTextColor(mutedTextColor)
-            setPadding(dp(16), dp(6), dp(16), dp(4))
-        }
-
         val sendButton = iconButton(R.drawable.ic_send, "Send command") { onRunTypedCommand(commandInput.text.toString()) }
 
         val typedRow = LinearLayout(context).apply {
@@ -267,16 +289,59 @@ class AuraScreen(
         }
 
         addView(topBar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        addView(hintText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-            topMargin = dp(12)
+        addView(companionModeStatus, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
         })
-        addView(FrameLayout(context).apply {
-            addView(orbView, FrameLayout.LayoutParams(dp(248), dp(248), Gravity.CENTER))
-            addView(tapToTalkButton, FrameLayout.LayoutParams(dp(220), dp(72), Gravity.CENTER))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(320)).apply {
-            topMargin = dp(12)
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                if (isDarkMode) intArrayOf(Color.rgb(13, 34, 42), Color.rgb(19, 26, 48))
+                else intArrayOf(Color.rgb(227, 239, 255), Color.rgb(240, 232, 255))
+            ).apply {
+                cornerRadius = dp(28).toFloat()
+                setStroke(dp(1), if (isDarkMode) Color.rgb(52, 91, 99) else Color.rgb(211, 217, 239))
+            }
+            setPadding(dp(24), dp(28), dp(24), dp(26))
+            addView(TextView(context).apply {
+                text = "A U R A   /   PERSONAL ASSISTANT"
+                textSize = sp(11f)
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setTextColor(if (isDarkMode) Color.rgb(151, 235, 213) else Color.rgb(72, 91, 157))
+            })
+            addView(activationHeadline, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) })
+            addView(TextView(context).apply {
+                text = "Your conversation opens in Aura's summoned assistant."
+                textSize = sp(14f)
+                gravity = Gravity.CENTER
+                setTextColor(mutedTextColor)
+                setPadding(0, dp(8), 0, dp(20))
+            })
+            addView(tapToTalkButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(20)
         })
         addView(statusText, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(surfaceColor, 18f)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            addView(accessibilityCardStatus)
+            addView(accessibilityButton, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) })
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(8)
+        })
         addView(typedRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
             topMargin = dp(10)
         })
@@ -360,32 +425,52 @@ class AuraScreen(
         when (state) {
             VoiceInputState.LISTENING -> {
                 tapToTalkButton.isEnabled = false
-                tapToTalkButton.text = "Listening..."
-                orbView.setVisualState(AuraVisualState.LISTENING)
+                tapToTalkButton.text = "Listening in Aura..."
+                activationHeadline.text = "Listening"
             }
             VoiceInputState.SPEAKING -> {
                 tapToTalkButton.isEnabled = false
                 tapToTalkButton.text = "Speaking"
-                orbView.setVisualState(AuraVisualState.THINKING)
+                activationHeadline.text = "Preparing your response"
             }
             VoiceInputState.IDLE -> {
                 tapToTalkButton.isEnabled = true
                 tapToTalkButton.text = "Tap to Talk"
-                orbView.setVisualState(AuraVisualState.IDLE)
+                if (companionModeStatus.visibility != View.VISIBLE) activationHeadline.text = "Ready when you are"
             }
         }
     }
 
     fun setVisualState(state: AuraVisualState) {
-        orbView.setVisualState(state)
+        activationHeadline.text = when (state) {
+            AuraVisualState.IDLE -> "Ready when you are"
+            AuraVisualState.LISTENING -> "Listening"
+            AuraVisualState.THINKING -> "Thinking"
+            AuraVisualState.CONFIRMING -> "Awaiting confirmation"
+            AuraVisualState.EXECUTING -> "Working on it"
+            AuraVisualState.SUCCESS -> "All set"
+            AuraVisualState.ERROR -> "Let's try that again"
+            AuraVisualState.OFFLINE -> "Available offline"
+        }
     }
 
-    fun setAudioLevelDb(levelDb: Float) {
-        orbView.setAudioLevelDb(levelDb)
+    fun setCompanionMode(active: Boolean, paused: Boolean = false) {
+        companionModeStatus.text = if (paused) "COMPANION MODE  ·  PAUSED" else "COMPANION MODE  ·  ACTIVE"
+        companionModeStatus.visibility = if (active) View.VISIBLE else View.GONE
+        activationHeadline.text = when {
+            paused -> "Conversation paused"
+            active -> "Here with you"
+            else -> "Ready when you are"
+        }
     }
 
-    fun setAudioActivity(active: Boolean) {
-        orbView.setAudioActivity(active)
+    fun setAccessibilityEnabled(enabled: Boolean) {
+        accessibilityCardStatus.text = if (enabled) {
+            "Aura AccessibilityService is enabled. Screen Reading is available."
+        } else {
+            "Screen Reading requires Aura AccessibilityService."
+        }
+        accessibilityButton.text = if (enabled) "Accessibility settings" else "Enable Accessibility"
     }
 
     fun setTapToTalkVisible(visible: Boolean) {

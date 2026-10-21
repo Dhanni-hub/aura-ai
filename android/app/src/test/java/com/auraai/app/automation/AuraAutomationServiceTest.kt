@@ -37,6 +37,24 @@ class AuraAutomationServiceTest {
         assertTrue(result is AutomationResult.Rejected)
     }
 
+    @Test
+    fun `update validates action and preserves execution metadata`() {
+        val calls = mutableListOf<String>()
+        val repository = InMemoryAuraAutomationRepository()
+        val service = AuraAutomationService(repository, ToolRegistry(listOf(contract("first", calls), contract("second", calls))), now = { 42L })
+        val created = (service.create(NewAuraAutomation("Study", "study", listOf(AutomationAction("first", emptyMap())))) as AutomationResult.Created).automation
+        service.execute("study")
+
+        val updated = service.update(created.id, NewAuraAutomation("Focus", "focus", listOf(AutomationAction("second", emptyMap())))) as AutomationResult.Created
+
+        assertEquals("Focus", updated.automation.name)
+        assertEquals("focus", updated.automation.triggerPhrase)
+        assertEquals("second", updated.automation.actions.single().toolName)
+        assertEquals(1, updated.automation.executionCount)
+        assertEquals(created.createdAt, updated.automation.createdAt)
+        assertEquals(42L, updated.automation.updatedAt)
+    }
+
     private fun contract(name: String, calls: MutableList<String>, offline: Boolean = true) = ToolContract(
         name = name,
         inputSchema = ToolInputSchema(emptyMap()),

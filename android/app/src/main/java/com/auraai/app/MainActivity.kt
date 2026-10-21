@@ -1,22 +1,41 @@
 ﻿package com.auraai.app
 
-import android.app.AlertDialog
 import android.Manifest
+import android.app.role.RoleManager
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.BadParcelableException
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
+import android.app.AppOpsManager
+import android.os.Process
+import android.service.voice.VoiceInteractionService
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.auraai.app.accessibility.AuraAccessibilityService
+import com.auraai.app.accessibility.ScreenReadOutcome
+import com.auraai.app.accessibility.ScreenReadUnavailableReason
+import com.auraai.app.activation.ActivationManager
+import com.auraai.app.activation.ActivationSource
+import com.auraai.app.activation.AuraActivationPipeline
 import com.auraai.app.assistant.AssistantUiState
 import com.auraai.app.assistant.VoiceDialogueInterpreter
 import com.auraai.app.assistant.VoiceDialogueResponse
@@ -31,10 +50,12 @@ import com.auraai.app.commands.ScreenReadMode
 import com.auraai.app.commands.VoiceCommandNormalizer
 import com.auraai.app.automation.AuraAutomation
 import com.auraai.app.automation.AuraAutomationService
+import com.auraai.app.automation.AutomationAction
 import com.auraai.app.automation.AutomationResult
 import com.auraai.app.automation.NewAuraAutomation
 import com.auraai.app.automation.SqliteAuraAutomationRepository
 import com.auraai.app.tools.ToolResult
+import com.auraai.app.tools.AuraResponseCopy
 import com.auraai.app.tools.AuraToolContracts
 import com.auraai.app.tools.ToolExecutionReport
 import com.auraai.app.tools.ToolRegistry
@@ -45,6 +66,15 @@ import com.auraai.app.memory.MemoryResult
 import com.auraai.app.memory.SqliteAuraMemoryRepository
 import com.auraai.app.memory.MemoryMatchState
 import com.auraai.app.memory.memoryMatchState
+import com.auraai.app.tasks.AuraTask
+import com.auraai.app.tasks.AuraTaskReminderScheduler
+import com.auraai.app.tasks.AuraTaskService
+import com.auraai.app.tasks.AuraTaskStatus
+import com.auraai.app.tasks.AuraTaskSuggestionParser
+import com.auraai.app.tasks.NewAuraTask
+import com.auraai.app.tasks.ReminderScheduleResult
+import com.auraai.app.tasks.TaskOperation
+import com.auraai.app.tasks.TaskSuggestion
 import com.auraai.app.tools.SystemIntentTool
 import com.auraai.app.tools.alarms.AlarmTool
 import com.auraai.app.tools.apps.AppLaunchTool
@@ -59,8 +89,11 @@ import com.auraai.app.tools.contacts.ContactEditorTool
 import com.auraai.app.tools.contacts.ContactLookupTool
 import com.auraai.app.tools.contacts.ContactMatch
 import com.auraai.app.tools.contacts.DirectContactTool
+import com.auraai.app.tools.contacts.isValidContactData
 import com.auraai.app.tools.flashlight.FlashlightTool
 import com.auraai.app.tools.messages.SmsTool
+import com.auraai.app.tools.messages.SmsRequest
+import com.auraai.app.tools.messages.validateSmsRequest
 import com.auraai.app.tools.notes.NotesTool
 import com.auraai.app.tools.phone.PhoneDoctorTool
 import com.auraai.app.tools.reminders.ReminderTool
@@ -68,9 +101,9 @@ import com.auraai.app.tools.speech.SpeechRequestResult
 import com.auraai.app.tools.speech.SpeechTool
 import com.auraai.app.tools.voice.VoiceInputTool
 import com.auraai.app.settings.AuraPreferences
+import com.auraai.app.settings.CompanionModePolicy
 import com.auraai.app.settings.AuraTextSize
 import com.auraai.app.settings.AuraTheme
-import com.auraai.app.settings.SettingsActivity
 import com.auraai.app.settings.VoiceActivationMode
 import com.auraai.app.ui.AuraScreen
 import com.auraai.app.ui.AuraVisualState
@@ -78,15 +111,85 @@ import com.auraai.app.ui.VoiceInputState
 import com.auraai.app.tools.voice.AuraAudioOwner
 import com.auraai.app.tools.voice.AuraAudioCoordinator
 import com.auraai.app.tools.voice.AuraHotwordState
+import com.auraai.app.tools.voice.isHotwordListeningAllowed
 import com.auraai.app.service.AuraOverlayService
+import com.auraai.app.share.ShareIntakeResult
+import com.auraai.app.share.SharedContent
+import com.auraai.app.share.SharedContentIntake
+import com.auraai.app.share.LocalAttachment
+import com.auraai.app.share.LocalAttachmentIntake
+import com.auraai.app.share.ExtractionStatus
+import com.aura.ui.host.AuraRuntime
+import com.aura.ui.host.AuraOverlayPermission
+import com.aura.ui.redesign.app.AuraApp
+import com.aura.ui.redesign.app.AuraAppActions
+import com.aura.ui.redesign.app.AuraAppModel
+import com.aura.ui.redesign.components.AuraFormDialog
+import com.aura.ui.redesign.components.AuraFormDialogField
+import com.aura.ui.redesign.components.AuraFormDialogSpec
+import com.aura.ui.redesign.model.AccessibilityServiceState
+import com.aura.ui.redesign.model.ActivationMethod
+import com.aura.ui.redesign.model.AuraAboutActions
+import com.aura.ui.redesign.model.AuraAboutState
+import com.aura.ui.redesign.model.AuraAccessibilityActions
+import com.aura.ui.redesign.model.AuraAccessibilityState
+import com.aura.ui.redesign.model.AuraAutomationsHubState
+import com.aura.ui.redesign.model.AuraCompanionActions
+import com.aura.ui.redesign.model.AuraCompanionState
+import com.aura.ui.redesign.model.AuraControlCentreState
+import com.aura.ui.redesign.model.AuraDestination
+import com.aura.ui.redesign.model.AuraItemMenu
+import com.aura.ui.redesign.model.AuraListActions
+import com.aura.ui.redesign.model.AuraListItem
+import com.aura.ui.redesign.model.AuraListState
+import com.aura.ui.redesign.model.AuraMemoryHubState
+import com.aura.ui.redesign.model.AuraReadiness
+import com.aura.ui.redesign.model.AuraScreenReadingState
+import com.aura.ui.redesign.model.AuraScreenReadingActions
+import com.aura.ui.redesign.model.AuraRowInfo
+import com.aura.ui.redesign.model.AuraVoiceActions
+import com.aura.ui.redesign.model.AuraVoiceSettingsState
+import com.aura.ui.redesign.model.CompanionRuntime
+import com.aura.ui.redesign.model.CompanionTimeout
+import com.aura.ui.redesign.model.HotwordStatus
+import com.aura.ui.redesign.model.PermissionId
+import com.aura.ui.redesign.model.PermissionItem
+import com.aura.ui.redesign.model.PermissionStatus
+import com.aura.ui.redesign.model.ScreenReadAction
+import com.aura.ui.redesign.model.ScreenReadDefaultMode
+import com.aura.ui.redesign.model.ScreenReadStatus
+import com.aura.ui.redesign.model.AuraUsageFocusActions
+import com.aura.ui.redesign.model.AuraUsageFocusState
+import com.aura.ui.redesign.theme.AuraAppearance
+import com.aura.ui.redesign.theme.AuraThemeMode as RedesignThemeMode
+import com.aura.ui.state.AuraCallbacks
+import com.aura.ui.state.AuraAttachmentPreview
+import com.aura.ui.state.AuraAuthor
+import com.aura.ui.state.AuraConfirmation
+import com.aura.ui.state.AuraFileInfo
+import com.aura.ui.state.AuraFileKind
+import com.aura.ui.state.AuraNotice
+import com.aura.ui.state.AuraUiState
+import com.aura.ui.theme.AuraSettings
+import com.aura.ui.theme.AuraThemeMode
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
+    private data class PendingRedesignConfirmation(
+        val onConfirm: () -> Unit,
+        val onCancel: () -> Unit
+    )
+
 
     private val commandRouter = CommandRouter()
     private val voiceCommandNormalizer = VoiceCommandNormalizer()
@@ -112,8 +215,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var voiceInputTool: VoiceInputTool
     private lateinit var auraMemoryService: AuraMemoryService
     private lateinit var auraMemoryRepository: SqliteAuraMemoryRepository
+    private lateinit var auraTaskService: AuraTaskService
+    private lateinit var auraTaskReminderScheduler: AuraTaskReminderScheduler
     private lateinit var auraAutomationService: AuraAutomationService
     private lateinit var auraAutomationRepository: SqliteAuraAutomationRepository
+    private var redesignAppModel by mutableStateOf<AuraAppModel?>(null)
+    private var redesignDialog by mutableStateOf<AuraFormDialogSpec?>(null)
+    private lateinit var redesignAppActions: AuraAppActions
+    private var redesignLists: Map<AuraDestination, AuraListState> = emptyMap()
+    private var redesignScreenReading = AuraScreenReadingState()
+    @Volatile
+    private var screenReadGeneration = 0L
+    private var screenReadThread: Thread? = null
+    @Volatile
+    private var shareIntakeGeneration = 0L
+    private var shareIntakeThread: Thread? = null
+    @Volatile
+    private var attachmentGeneration = 0L
+    private var attachmentIntakeThread: Thread? = null
+    private var selectedLocalAttachment: LocalAttachment? = null
     private var appliedAuraTheme: AuraTheme? = null
     private var appliedAuraTextSize: AuraTextSize? = null
 
@@ -124,8 +244,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingContactName: String? = null
     private var pendingContactDisplayName: String? = null
     private var pendingContactChoices: List<ContactMatch> = emptyList()
+    private var pendingMemoryChoices: List<AuraMemory> = emptyList()
     private var pendingAppChoices: List<LaunchableApp> = emptyList()
     private var pendingManagedApp: LaunchableApp? = null
+    private var pendingRedesignConfirmation: PendingRedesignConfirmation? = null
     private var pendingUsageLimitMinutes: Int? = null
     private var pendingUsageLimitApp: LaunchableApp? = null
     private var pendingMessagePhoneNumber: String? = null
@@ -134,6 +256,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingMessageContactChoices: List<ContactMatch> = emptyList()
     private var pendingDirectSmsContactLookup = false
     private var pendingSmsSendInProgress = false
+    private var confirmedSmsRequest: SmsRequest? = null
+    private var pendingHotwordPermissionRequest = false
     private var pendingNewContactName: String? = null
     private var pendingNewContactPhoneNumber: String? = null
     private var pendingDirectContactName: String? = null
@@ -147,10 +271,50 @@ class MainActivity : AppCompatActivity() {
     private var isHotwordEnabled = false
     private var voiceActivationMode = VoiceActivationMode.TAP_TO_TALK
     private var isHotwordTriggered = false
+    private var companionModeActive = false
+    private var companionModePaused = false
+    private var pendingCompanionStartAfterPermission = false
+    private var pendingRedesignMicPermission = false
+    private var pendingTaskNotificationPermission = false
+    private var pendingOverlayEnableAfterPermission = false
+    private var pendingActivationSource: ActivationSource? = null
+    private var pendingOverlayPermissionActivation: ActivationSource? = null
+    private var companionGeneration = 0L
+    private var companionTimeoutRunnable: Runnable? = null
+    private val companionHandler = Handler(Looper.getMainLooper())
     private var activationUtteranceId: String? = null
     private var lastUserInteractionAtMillis = 0L
     private var pendingScreenReadRemainder: String? = null
+    private var speechReturnUiState = AuraUiState.DORMANT
     private val settingsPrefs by lazy { AuraPreferences.prefs(this) }
+    private val activationManager by lazy { ActivationManager(this) }
+    private val activationHandler: (String) -> Unit = { sourceName ->
+        runOnUiThread {
+            val source = runCatching { ActivationSource.valueOf(sourceName) }.getOrNull()
+            if (source == null) {
+                Log.e("AuraActivation", "ACTIVATION_REJECTED invalid source=$sourceName")
+            } else {
+                handleActivation(source)
+            }
+        }
+    }
+    private companion object {
+        const val REQUEST_OVERLAY_FILE_PICKER = 6142
+    }
+    private val overlayFilePicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) onOverlayFilePicked(uri)
+        }
+    private val assistantRoleSelectionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            refreshRedesignApp()
+            val message = if (isAuraVoiceInteractionActive()) {
+                "Android confirmed Aura is the selected assistant."
+            } else {
+                "Aura is not selected as the default assistant. You can choose it in Android Settings."
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+        }
 
     private val screenStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -158,7 +322,7 @@ class MainActivity : AppCompatActivity() {
                 Log.d("AuraUsage", "Screen off: pausing hotword detection")
                 voiceInputTool.stopListening()
             } else if (intent?.action == Intent.ACTION_SCREEN_ON) {
-                requestHotwordRearm("screen-on")
+                resumeAudioAfterInterruption("screen-on")
             }
         }
     }
@@ -177,11 +341,51 @@ class MainActivity : AppCompatActivity() {
 
     private val microphonePermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) {
-                startVoiceInput(if (voiceActivationMode == VoiceActivationMode.HOTWORD) AuraAudioOwner.COMMAND else AuraAudioOwner.TAP_TO_TALK)
+            if (pendingHotwordPermissionRequest) {
+                pendingHotwordPermissionRequest = false
+                if (granted) {
+                    applySettingsPreferences()
+                    AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                    requestHotwordRearm("hotword-microphone-permission-granted")
+                } else {
+                    Log.i("AuraHotword", "HOTWORD_PERMISSION_DENIED; preference remains enabled but listener is stopped")
+                    refreshRedesignApp()
+                }
+            } else if (granted) {
+                if (pendingCompanionStartAfterPermission) {
+                    pendingCompanionStartAfterPermission = false
+                    activateCompanionMode()
+                } else if (pendingActivationSource != null) {
+                    pendingActivationSource?.let { source ->
+                        pendingActivationSource = null
+                        handleActivation(source)
+                    }
+                } else if (pendingRedesignMicPermission) {
+                    pendingRedesignMicPermission = false
+                    refreshRedesignApp()
+                } else {
+                    startVoiceInput(if (voiceActivationMode == VoiceActivationMode.HOTWORD) AuraAudioOwner.COMMAND else AuraAudioOwner.TAP_TO_TALK)
+                }
             } else {
                 Log.e("AuraUsage", "Microphone permission request failed/denied")
-                renderState(AssistantUiState.Error("Microphone permission was denied. Tap to Talk needs it for voice commands."))
+                val fromRedesign = pendingRedesignMicPermission
+                pendingRedesignMicPermission = false
+                if (fromRedesign) refreshRedesignApp()
+                else renderState(AssistantUiState.Error("Microphone permission was denied. Tap to Talk needs it for voice commands."))
+            }
+        }
+
+    private val taskNotificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            pendingTaskNotificationPermission = false
+            if (granted) {
+                schedulePendingTaskReminders()
+            } else {
+                Toast.makeText(
+                    this,
+                    "The task was saved, but Android notification permission is needed for reminders.",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
 
@@ -246,7 +450,7 @@ class MainActivity : AppCompatActivity() {
                 clearPendingMessage()
                 clearVoiceDialogue()
                 auraScreen.hideSmsConfirmation()
-                renderState(AssistantUiState.Error("SMS permission was denied. Aura did not send the message."))
+                renderState(AssistantUiState.Error("I need access to send SMS."))
             }
         }
 
@@ -271,6 +475,7 @@ class MainActivity : AppCompatActivity() {
             AuraTheme.SYSTEM -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
         }
         super.onCreate(savedInstanceState)
+        AuraPreferences.disableLegacyVolumeActivation(this)
 
         auraScreen = AuraScreen(
             context = this,
@@ -295,8 +500,11 @@ class MainActivity : AppCompatActivity() {
             onCancelUsageAccess = { cancelPendingUsageAccess() },
             onConfirmAccessibility = { openAccessibilitySettings() },
             onCancelAccessibility = { cancelPendingAccessibility() },
-            onStartVoiceInput = { requestVoiceInput() },
+            onStartVoiceInput = {
+                AuraActivationPipeline.activate(this, ActivationSource.TAP_TO_TALK)
+            },
             onOpenSettings = { openAuraSettings() },
+            onOpenAccessibilitySettings = { openAccessibilitySettings() },
             onAppSelected = { app -> handleSelectedApp(app) },
             onContactSelected = { match -> handleSelectedContact(match) }
         )
@@ -327,6 +535,9 @@ class MainActivity : AppCompatActivity() {
         notesTool = NotesTool(this)
         phoneDoctorTool = PhoneDoctorTool(this, screenTimeTool)
         auraMemoryRepository = SqliteAuraMemoryRepository(this)
+        auraTaskService = AuraTaskService(auraMemoryRepository)
+        auraTaskReminderScheduler = AuraTaskReminderScheduler(this)
+        schedulePendingTaskReminders()
         auraMemoryService = AuraMemoryService(
             repository = auraMemoryRepository,
             isMemoryEnabled = { AuraPreferences.isMemoryEnabled(this) }
@@ -361,14 +572,14 @@ class MainActivity : AppCompatActivity() {
                         if (activationUtteranceId == utteranceId) AuraHotwordState.SPEAKING_ACTIVATION else AuraHotwordState.SPEAKING_RESPONSE
                     )
                     auraScreen.updateVoiceInputButton(VoiceInputState.SPEAKING)
-                    AuraOverlayService.updateFloatingUi(AuraVisualState.THINKING)
+                    AuraOverlayService.updateOverlayState(AuraUiState.SPEAKING)
                 }
             },
             onSpeechFinished = { utteranceId, completed ->
                 runOnUiThread {
                     if (isDestroyedForAura) return@runOnUiThread
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
-                    AuraOverlayService.updateFloatingUi(AuraVisualState.IDLE)
+                    AuraOverlayService.updateOverlayState(speechReturnUiState)
                     if (activationUtteranceId == utteranceId && isHotwordTriggered && completed &&
                         AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_ACTIVATION &&
                         AuraAudioCoordinator.currentOwner() == AuraAudioOwner.NONE
@@ -381,12 +592,31 @@ class MainActivity : AppCompatActivity() {
                         activationUtteranceId = null
                         isHotwordTriggered = false
                         AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                        scheduleHotwordRearmAfterFailure("activation-tts-incomplete")
+                    } else if (companionModeActive) {
+                        if (companionModePaused || !completed) {
+                            if (!completed) {
+                                companionModePaused = true
+                                cancelCompanionTimeout()
+                                updateCompanionOverlayState()
+                                AuraRuntime.store.update {
+                                    it.copy(
+                                        state = AuraUiState.ERROR,
+                                        statusOverride = "Companion Mode paused because Aura's response could not finish."
+                                    )
+                                }
+                            }
+                            AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_PAUSED)
+                        } else {
+                            startCompanionListening()
+                        }
                     } else if (AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_RESPONSE) {
                         if (completed) {
                             AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
                             requestHotwordRearm("response-tts-complete")
                         } else {
                             AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                            scheduleHotwordRearmAfterFailure("response-tts-incomplete")
                         }
                     }
                 }
@@ -399,8 +629,13 @@ class MainActivity : AppCompatActivity() {
                         isHotwordTriggered = false
                         AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
                         auraScreen.showStatus("I couldn't finish the listening prompt. Try again.")
+                        scheduleHotwordRearmAfterFailure("activation-tts-error")
+                    } else if (!isDestroyedForAura && companionModeActive) {
+                        if (companionModePaused) AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_PAUSED)
+                        else pauseCompanionAfterSpeechFailure()
                     } else if (!isDestroyedForAura && AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.SPEAKING_RESPONSE) {
                         AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+                        scheduleHotwordRearmAfterFailure("response-tts-error")
                     }
                 }
             }
@@ -411,33 +646,54 @@ class MainActivity : AppCompatActivity() {
             onListeningStarted = {
                 runOnUiThread {
                     auraScreen.updateVoiceInputButton(VoiceInputState.LISTENING)
-                    auraScreen.setAudioLevelDb(-2f)
                     auraScreen.showStatus("Listening...")
-                    AuraOverlayService.updateFloatingUi(AuraVisualState.LISTENING, "Listening...")
+                    AuraRuntime.store.audio.mic.reset()
+                    AuraOverlayService.updateOverlayState(AuraUiState.LISTENING, "Listening...")
                 }
             },
             onListeningFinished = {
                 runOnUiThread {
+                    cancelCompanionTimeout()
                     auraScreen.updateVoiceInputButton(VoiceInputState.IDLE)
-                    auraScreen.setAudioLevelDb(-2f)
-                    AuraOverlayService.updateFloatingUi(AuraVisualState.IDLE)
+                    AuraRuntime.store.audio.mic.reset()
+                    AuraOverlayService.updateOverlayState(
+                        speechReturnUiState,
+                        auraScreen.statusText.text?.toString()
+                    )
                 }
             },
             onAudioLevelChanged = { levelDb ->
-                runOnUiThread {
-                    if (!isDestroyedForAura) auraScreen.setAudioLevelDb(levelDb)
-                }
                 AuraOverlayService.updateAudioLevel(levelDb)
             },
             onAudioActivityChanged = { active ->
                 runOnUiThread {
-                    if (!isDestroyedForAura) auraScreen.setAudioActivity(active)
+                    if (!isDestroyedForAura) {
+                        if (active) cancelCompanionTimeout()
+                    }
                 }
                 AuraOverlayService.updateAudioActivity(active)
             },
+            onPartialTranscriptReceived = { partial ->
+                runOnUiThread {
+                    if (!isDestroyedForAura) {
+                        AuraRuntime.store.update {
+                            it.copy(state = AuraUiState.LISTENING, transcriptPartial = partial)
+                        }
+                    }
+                }
+            },
             onTranscriptReceived = { transcript ->
                 runOnUiThread {
-                    AuraOverlayService.updateFloatingUi(AuraVisualState.LISTENING, transcript)
+                    markUserInteraction()
+                    if (companionModeActive) cancelCompanionTimeout()
+                    AuraRuntime.store.update {
+                        it.copy(
+                            state = AuraUiState.THINKING,
+                            transcriptStable = transcript,
+                            transcriptPartial = ""
+                        )
+                    }
+                    AuraRuntime.store.addMessage(AuraAuthor.USER, transcript)
                     handleVoiceTranscript(transcript)
                 }
             },
@@ -448,27 +704,85 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onHotwordDetected = {
-                runOnUiThread {
-                    if (!canAcceptHotwordDetection()) return@runOnUiThread
-                    Log.d("AuraVoice", "HOTWORD_DETECTED owner=${AuraAudioCoordinator.currentOwner()} state=${AuraAudioCoordinator.currentHotwordState()}")
-                    markUserInteraction()
-                    isHotwordTriggered = true
-                    speakActivationPrompt()
-                }
+                AuraActivationPipeline.activate(this, ActivationSource.HOTWORD)
             },
             onHotwordIdle = { reason ->
                 runOnUiThread {
+                    refreshRedesignApp()
                     requestHotwordRearm("hotword-idle-$reason")
                 }
+            },
+            onHotwordStatusChanged = {
+                runOnUiThread { refreshRedesignApp() }
             },
             isHotwordEnabled = { isHotwordEnabled }
         )
 
-        setContentView(auraScreen.rootView)
+        AuraRuntime.callbacks = object : AuraCallbacks {
+            override fun onStartListening() {
+                AuraActivationPipeline.activate(this@MainActivity, ActivationSource.TAP_TO_TALK)
+            }
+            override fun onStopListening() = voiceInputTool.stopListening()
+            override fun onSendText(text: String) {
+                submitOverlayText(text)
+            }
+            override fun onAttachFile() = openOverlayFilePicker()
+            override fun onRemoveAttachment() = removeSelectedAttachment()
+            override fun onShowAttachmentText() = showSelectedAttachmentText()
+            override fun onSummarizeAttachment() = summarizeSelectedAttachment()
+            override fun onSettings() = openAuraSettings()
+            override fun onDismiss() = dismissAuraOverlay()
+            override fun onConfirm() {
+                val confirmation = pendingRedesignConfirmation
+                if (confirmation != null) {
+                    pendingRedesignConfirmation = null
+                    confirmation.onConfirm()
+                } else {
+                    handleVoiceDialogueResponse("yes")
+                }
+            }
+            override fun onCancel() {
+                val confirmation = pendingRedesignConfirmation
+                if (confirmation != null) {
+                    pendingRedesignConfirmation = null
+                    confirmation.onCancel()
+                } else if (voiceDialogueState != VoiceDialogueState.None) {
+                    handleVoiceDialogueResponse("no")
+                } else {
+                    voiceInputTool.stopListening()
+                }
+            }
+            override fun onRetry() {
+                AuraActivationPipeline.activate(this@MainActivity, ActivationSource.FALLBACK)
+            }
+            override fun onFollowUp(text: String) = handleTypedCommand(text)
+            override fun onToggleExpanded() = Unit
+            override fun onStartCompanion() = requestStartCompanionMode()
+            override fun onPauseCompanion() = pauseCompanionMode()
+            override fun onResumeCompanion() = resumeCompanionMode()
+            override fun onEndCompanion() = endCompanionMode("Conversation ended.")
+        }
+        AuraRuntime.activationHandler = activationHandler
         applySettingsPreferences()
+        redesignAppActions = createRedesignActions()
+        refreshRedesignApp()
+        setContent {
+            AuraApp(
+                model = redesignAppModel,
+                actions = redesignAppActions,
+                dialogContent = {
+                    redesignDialog?.let { spec ->
+                        AuraFormDialog(spec) { redesignDialog = null }
+                    }
+                }
+            )
+        }
         renderState(AssistantUiState.Idle)
         checkUsageLimits()
-        handleIntent(intent)
+        handleIntent(intent, processShare = savedInstanceState == null)
+        intent.getStringExtra(AuraTaskReminderScheduler.EXTRA_TASK_ID)?.let { taskId ->
+            window.decorView.post { showFollowThroughTaskDetails(taskId) }
+        }
 
         val filter = IntentFilter()
         filter.addAction(Intent.ACTION_SCREEN_ON)
@@ -476,103 +790,1671 @@ class MainActivity : AppCompatActivity() {
         registerReceiver(screenStateReceiver, filter)
     }
 
-    override fun onNewIntent(intent: Intent?) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        intent?.let { handleIntent(it) }
+        setIntent(intent)
+        handleIntent(intent)
+        intent.getStringExtra(AuraTaskReminderScheduler.EXTRA_TASK_ID)?.let { taskId ->
+            window.decorView.post { showFollowThroughTaskDetails(taskId) }
+        }
     }
 
-    private fun handleIntent(intent: Intent) {
-        if (intent.getBooleanExtra(AuraOverlayService.EXTRA_START_LISTENING, false)) {
-            if (voiceActivationMode == VoiceActivationMode.TAP_TO_TALK) {
-                requestVoiceInput()
-            } else {
-                auraScreen.showStatus("Voice activation mode is on. Say Hey Aura.")
+    private fun handleIntent(intent: Intent, processShare: Boolean = true) {
+        val activationSourceName = if (intent.action == AuraOverlayService.ACTION_INTERNAL_ACTIVATION) {
+            try {
+                intent.getStringExtra(AuraOverlayService.EXTRA_ACTIVATION_SOURCE)
+            } catch (_: BadParcelableException) {
+                null
+            } catch (_: ClassCastException) {
+                null
             }
+        } else null
+        val activationSource = activationSourceName
+            ?.let { runCatching { ActivationSource.valueOf(it) }.getOrNull() }
+        if (activationSource != null) {
+            handleActivation(activationSource)
+            val backgroundRuntime = try {
+                intent.getBooleanExtra(AuraOverlayService.EXTRA_BACKGROUND_RUNTIME, false)
+            } catch (_: BadParcelableException) {
+                false
+            } catch (_: ClassCastException) {
+                false
+            }
+            if (backgroundRuntime &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ) {
+                window.decorView.post { moveTaskToBack(true) }
+            }
+        }
+        if (processShare) handleSharedIntent(intent)
+    }
+
+    private fun handleSharedIntent(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return
+        shareIntakeGeneration += 1
+        val generation = shareIntakeGeneration
+        shareIntakeThread?.interrupt()
+        shareIntakeThread = Thread({
+            val result = try {
+                SharedContentIntake.receive(intent, contentResolver)
+            } catch (_: SecurityException) {
+                ShareIntakeResult.Rejected("Aura could not access the shared content metadata.")
+            } catch (_: BadParcelableException) {
+                ShareIntakeResult.Rejected("The sharing app sent malformed content that Aura could not read.")
+            } catch (_: IllegalArgumentException) {
+                ShareIntakeResult.Rejected("The sharing app sent an invalid content reference.")
+            }
+            if (Thread.currentThread().isInterrupted || generation != shareIntakeGeneration) return@Thread
+            runOnUiThread {
+                if (isDestroyedForAura || generation != shareIntakeGeneration) return@runOnUiThread
+                when (result) {
+                    is ShareIntakeResult.Accepted -> showSharedContentReview(result.content)
+                    is ShareIntakeResult.Rejected -> showShareIntakeError(result.explanation)
+                }
+            }
+        }, "AuraShareIntake").also { it.start() }
+    }
+
+    private fun showSharedContentReview(content: SharedContent) {
+        redesignDialog = AuraFormDialogSpec(
+            title = "Review shared content",
+            message = buildString {
+                append(content.reviewText())
+                append("\n\nAdding this will place it in Aura's current conversation for review. Aura will not execute it, open attachments, or send it to a provider.")
+            },
+            confirmLabel = "Add to Aura",
+            cancelLabel = "Not now",
+            onConfirm = {
+                AuraRuntime.store.addMessage(AuraAuthor.USER, content.conversationText())
+                Toast.makeText(
+                    this,
+                    "Added for review. Aura has not processed or sent this content.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        )
+    }
+
+    private fun showShareIntakeError(explanation: String) {
+        redesignDialog = AuraFormDialogSpec(
+            title = "Couldn't use shared content",
+            message = explanation,
+            confirmLabel = "Got it",
+            cancelLabel = null,
+            onConfirm = {}
+        )
+    }
+
+    private fun handleActivation(source: ActivationSource) {
+        Log.d("AuraActivation", "ACTIVATION_RECEIVED source=$source")
+        if (!AuraOverlayPermission.has(this)) {
+            requestOverlayPermission(source)
+            return
+        }
+        AuraOverlayService.show(this)
+        if (source == ActivationSource.COMPANION_MODE) {
+            requestStartCompanionMode()
+            return
+        }
+        if (companionModeActive) {
+            if (companionModePaused) resumeCompanionMode()
+            else startCompanionListening()
+            return
+        }
+        if (source == ActivationSource.HOTWORD) {
+            if (!canAcceptHotwordDetection()) {
+                Log.d("AuraActivation", "ACTIVATION_IGNORED source=$source reason=hotword-state")
+                return
+            }
+            markUserInteraction()
+            isHotwordTriggered = true
+            AuraRuntime.store.update {
+                it.copy(state = AuraUiState.ACTIVATING, transcriptStable = "", transcriptPartial = "")
+            }
+            speakActivationPrompt()
+            return
+        }
+        if (source != ActivationSource.HOTWORD && AuraAudioCoordinator.currentOwner() == AuraAudioOwner.HOTWORD) {
+            voiceInputTool.cancelCurrentRecognition()
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+        }
+        pendingActivationSource = source
+        val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            pendingActivationSource = null
+            AuraOverlayService.keepAlive(this, audioRequired = true)
+            startVoiceInput(if (source == ActivationSource.TAP_TO_TALK) AuraAudioOwner.TAP_TO_TALK else AuraAudioOwner.COMMAND)
+        } else {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } else {
+                startActivity(
+                    Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .setAction(AuraOverlayService.ACTION_INTERNAL_ACTIVATION)
+                        .putExtra(AuraOverlayService.EXTRA_ACTIVATION_SOURCE, source.name)
+                        .putExtra(AuraOverlayService.EXTRA_BACKGROUND_RUNTIME, true)
+                )
+            }
+        }
+    }
+
+    private fun requestOverlayPermission(source: ActivationSource) {
+        pendingOverlayPermissionActivation = source
+        val message = "Aura needs Display over other apps permission to appear over other apps. Allow it, then return to Aura."
+        auraScreen.showStatus(message)
+        AuraRuntime.store.update {
+            it.copy(state = AuraUiState.ERROR, statusOverride = message, notice = AuraNotice(message))
+        }
+        try {
+            startActivity(AuraOverlayPermission.requestIntent(this))
+        } catch (exception: RuntimeException) {
+            pendingOverlayPermissionActivation = null
+            Log.e("AuraActivation", "OVERLAY_PERMISSION_SETTINGS_FAILED source=$source", exception)
+            val fallbackMessage = "Open Android Settings and allow Aura to Display over other apps."
+            auraScreen.showStatus(fallbackMessage)
+            AuraRuntime.store.update {
+                it.copy(state = AuraUiState.ERROR, statusOverride = fallbackMessage, notice = AuraNotice(fallbackMessage))
+            }
+        }
+    }
+
+    private fun onOverlayFilePicked(uri: Uri) {
+        attachmentGeneration += 1
+        val generation = attachmentGeneration
+        attachmentIntakeThread?.interrupt()
+        selectedLocalAttachment = null
+        AuraRuntime.store.update {
+            it.copy(
+                attachmentPreview = AuraAttachmentPreview(
+                    name = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file",
+                    typeLabel = "File",
+                    statusLabel = "Checking access…",
+                    canShowText = false,
+                    isReady = false,
+                ),
+                attachmentResult = null,
+            )
+        }
+        attachmentIntakeThread = Thread({
+            try {
+                val attachment = LocalAttachmentIntake.receive(uri, contentResolver)
+                if (Thread.currentThread().isInterrupted || generation != attachmentGeneration) return@Thread
+                runOnUiThread {
+                    if (generation != attachmentGeneration || isDestroyedForAura) return@runOnUiThread
+                    selectedLocalAttachment = attachment
+                    val context = attachment.context
+                    AuraRuntime.store.update {
+                        it.copy(
+                            attachmentPreview = AuraAttachmentPreview(
+                                name = context.fileName ?: context.sourceLabel,
+                                typeLabel = context.contentType,
+                                statusLabel = context.extractionStatus.attachmentStatusLabel(),
+                                canShowText = context.extractionStatus == ExtractionStatus.SUCCESS,
+                                isReady = true,
+                            ),
+                            attachmentResult = null,
+                        )
+                    }
+                    attachmentIntakeThread = null
+                }
+            } catch (exception: RuntimeException) {
+                Log.e("AuraAttachment", "ATTACHMENT_INTAKE_FAILED", exception)
+                runOnUiThread {
+                    if (generation != attachmentGeneration || isDestroyedForAura) return@runOnUiThread
+                    selectedLocalAttachment = null
+                    AuraRuntime.store.update {
+                        it.copy(
+                            attachmentPreview = AuraAttachmentPreview(
+                                name = uri.lastPathSegment?.substringAfterLast('/') ?: "Selected file",
+                                typeLabel = "Unknown file type",
+                                statusLabel = "Could not read attachment",
+                                canShowText = false,
+                                isReady = true,
+                            )
+                        )
+                    }
+                    attachmentIntakeThread = null
+                }
+            }
+        }, "AuraAttachmentIntake").also(Thread::start)
+    }
+
+    private fun ExtractionStatus.attachmentStatusLabel(): String = when (this) {
+        ExtractionStatus.SUCCESS -> "Text extracted locally"
+        ExtractionStatus.EMPTY -> "No readable text"
+        ExtractionStatus.UNSUPPORTED -> "Metadata only; contents not extracted"
+        ExtractionStatus.FAILED -> "Extraction failed"
+        ExtractionStatus.NOT_ATTEMPTED -> "Contents not extracted"
+    }
+
+    private fun removeSelectedAttachment() {
+        attachmentGeneration += 1
+        attachmentIntakeThread?.interrupt()
+        attachmentIntakeThread = null
+        if (selectedLocalAttachment != null || AuraRuntime.store.model.attachmentPreview != null) {
+            AuraRuntime.store.update { it.copy(attachmentPreview = null, attachmentResult = null) }
+        }
+        selectedLocalAttachment = null
+        AuraRuntime.store.update { it.copy(attachmentPreview = null, attachmentResult = null) }
+    }
+
+    private fun showSelectedAttachmentText() {
+        val context = selectedLocalAttachment?.context ?: return
+        val text = context.extractedText ?: return
+        val visibleText = text.take(8_000)
+        val suffix = if (text.length > visibleText.length) {
+            "\n\n[Showing 8,000 characters. The full extracted content remains attached.]"
+        } else {
+            ""
+        }
+        AuraRuntime.store.update {
+            it.copy(attachmentResult = "${context.fileName ?: "Attachment"} — extracted text:\n$visibleText$suffix")
+        }
+    }
+
+    private fun summarizeSelectedAttachment() {
+        val context = selectedLocalAttachment?.context ?: return
+        AuraRuntime.store.update {
+            it.copy(attachmentResult = "Basic local extract (not AI-generated):\n${context.basicSummary()}")
+        }
+    }
+
+    private fun submitOverlayText(text: String) {
+        val attachment = selectedLocalAttachment
+        if (text.isBlank() && attachment == null) return
+        val requestText = text.trim().ifBlank {
+            "Review attached file: ${attachment?.context?.fileName ?: "selected file"}"
+        }
+        AuraRuntime.store.addMessage(AuraAuthor.USER, requestText)
+        if (attachment != null) {
+            AuraRuntime.store.addMessage(AuraAuthor.USER, attachment.context.conversationContext())
+            selectedLocalAttachment = null
+            attachmentGeneration += 1
+            attachmentIntakeThread?.interrupt()
+            attachmentIntakeThread = null
+            AuraRuntime.store.update {
+                it.copy(
+                    attachmentPreview = null,
+                    attachmentResult = "Attachment context was added locally. No AI model is connected; its contents were not interpreted or sent externally.",
+                )
+            }
+        }
+        if (text.isNotBlank()) {
+            handleTypedCommand(text)
+        } else {
+            AuraRuntime.store.update {
+                it.copy(
+                    state = AuraUiState.SUCCESS,
+                    statusOverride = "Attachment context added locally.",
+                    notice = AuraNotice("No AI model is connected to interpret attached content."),
+                )
+            }
+        }
+    }
+
+    private fun openOverlayFilePicker() {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            overlayFilePicker.launch(arrayOf("*/*"))
+        } else {
+            val pickerIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            }
+            try {
+                startActivityForResult(pickerIntent, REQUEST_OVERLAY_FILE_PICKER)
+            } catch (exception: Exception) {
+                Log.e("AuraOverlay", "FILE_PICKER_LAUNCH_FAILED", exception)
+                auraScreen.showStatus("I couldn't open the file picker.")
+            }
+        }
+    }
+
+    @Deprecated("The overlay can be activated while this Activity is stopped.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_OVERLAY_FILE_PICKER &&
+            resultCode == RESULT_OK &&
+            data?.data != null
+        ) {
+            data.data?.let(::onOverlayFilePicked)
         }
     }
 
     private fun openAuraSettings() {
-        startActivity(Intent(this, SettingsActivity::class.java))
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
+    }
+
+    private fun createRedesignActions(): AuraAppActions {
+        fun updateAppearance(appearance: AuraAppearance) {
+            when (appearance.themeMode) {
+                RedesignThemeMode.Light -> AuraPreferences.setTheme(this, AuraTheme.LIGHT)
+                RedesignThemeMode.Dark -> AuraPreferences.setTheme(this, AuraTheme.DARK)
+                RedesignThemeMode.System -> AuraPreferences.setTheme(this, AuraTheme.SYSTEM)
+            }
+            AuraPreferences.setEdgeGlow(this, appearance.edgeGlow)
+            AuraPreferences.setOverlayTransparency(this, appearance.overlayTransparency)
+            AuraPreferences.setAppearanceTextScale(this, appearance.textScale)
+            AuraPreferences.setReducedMotion(this, appearance.reducedMotion)
+            AuraPreferences.setHighContrast(this, appearance.highContrast)
+            when (appearance.themeMode) {
+                RedesignThemeMode.Light -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
+                RedesignThemeMode.Dark -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
+                RedesignThemeMode.System -> AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
+            }
+            val closestTextSize = when {
+                appearance.textScale < 0.98f -> AuraTextSize.SMALL
+                appearance.textScale >= 1.12f -> AuraTextSize.LARGE
+                else -> AuraTextSize.DEFAULT
+            }
+            AuraPreferences.setTextSize(this, closestTextSize)
+            appliedAuraTheme = AuraPreferences.getTheme(this)
+            appliedAuraTextSize = closestTextSize
+            applySettingsPreferences()
+            refreshRedesignApp()
+        }
+
+        fun refreshVoiceSettings() = refreshRedesignApp()
+
+        return AuraAppActions(
+            onRequestPermission = ::requestRedesignPermission,
+            onStartListening = {
+                AuraActivationPipeline.activate(this, ActivationSource.TAP_TO_TALK)
+            },
+            onSelectActivation = { method ->
+                AuraPreferences.prefs(this).edit()
+                    .putString(AuraPreferences.KEY_SELECTED_ACTIVATION_METHOD, method.name)
+                    .apply()
+            refreshRedesignApp()
+            },
+            onOnboardingFinished = {
+                AuraPreferences.setOnboardingComplete(this, true)
+                refreshRedesignApp()
+            },
+            onOpenPrivacyPolicy = {
+                showUnavailableDocument("Privacy policy")
+            },
+            onOpenTerms = {
+                showUnavailableDocument("Terms of service")
+            },
+            onAppearanceChange = ::updateAppearance,
+            onOverlayEnabled = ::setRedesignOverlayEnabled,
+            voice = AuraVoiceActions(
+                onSelectMethod = { method ->
+                    AuraPreferences.prefs(this).edit()
+                        .putString(AuraPreferences.KEY_SELECTED_ACTIVATION_METHOD, method.name)
+                        .apply()
+                    refreshVoiceSettings()
+                },
+                onHotwordEnabled = { enabled ->
+                    AuraPreferences.setHotwordEnabled(this, enabled)
+                    isHotwordEnabled = enabled
+                    if (enabled) AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                    applySettingsPreferences()
+                    if (enabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        pendingHotwordPermissionRequest = true
+                        microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    } else if (enabled) {
+                        requestHotwordRearm("redesign-hotword-toggled")
+                    }
+                    refreshVoiceSettings()
+                },
+                onVoiceResponse = { index ->
+                    AuraPreferences.prefs(this).edit()
+                        .putBoolean(AuraPreferences.KEY_SPEECH_MUTED, index == 1)
+                        .apply()
+                    speechTool.setMuted(index == 1)
+                    refreshVoiceSettings()
+                },
+                onTestVoice = {
+                    speechTool.speak("Aura voice response test.")
+                },
+                onRequestDefaultAssistant = ::requestDefaultAssistantSelection,
+            ),
+            companion = AuraCompanionActions(
+                onEnabled = { enabled ->
+                    AuraPreferences.setCompanionEnabled(this, enabled)
+                    if (!enabled && companionModeActive) endCompanionMode("Companion Mode was turned off.")
+                    applySettingsPreferences()
+                    refreshRedesignApp()
+                },
+                onStart = ::requestStartCompanionMode,
+                onTimeout = { timeout ->
+                    val seconds = when (timeout) {
+                        CompanionTimeout.Seconds15 -> 15
+                        CompanionTimeout.Seconds30 -> 30
+                        CompanionTimeout.Minute1 -> 60
+                        CompanionTimeout.Minutes5 -> 300
+                        CompanionTimeout.Never -> 0
+                    }
+                    AuraPreferences.setCompanionTimeoutSeconds(this, seconds)
+                    if (companionModeActive && !companionModePaused) {
+                        cancelCompanionTimeout()
+                        if (AuraAudioCoordinator.currentOwner() == AuraAudioOwner.COMMAND) scheduleCompanionTimeout()
+                    }
+                    refreshRedesignApp()
+                },
+                onEndPhrase = { phrase ->
+                    AuraPreferences.setCompanionEndPhrase(this, phrase)
+                    refreshRedesignApp()
+                },
+                onPause = ::pauseCompanionMode,
+                onResume = ::resumeCompanionMode,
+                onEnd = { endCompanionMode("Conversation ended.") }
+            ),
+            accessibility = AuraAccessibilityActions(
+                onOpenSystemSettings = ::openAccessibilitySettings
+            ),
+            about = AuraAboutActions(
+                onAbout = null,
+                onHelp = null,
+                onContact = null,
+                onTerms = null,
+                onPrivacyPolicy = null,
+                onFeedback = null
+            ),
+            screenReading = AuraScreenReadingActions(
+                onAction = ::runRedesignScreenRead,
+                onFollowUp = ::handleTypedCommand,
+                onStop = ::stopRedesignScreenRead,
+                onDefaultMode = { mode ->
+                    AuraPreferences.setDefaultScreenReadMode(this, mode.toStoredScreenReadMode())
+                    refreshRedesignApp()
+                },
+                onOpenAccessibilitySettings = ::openAccessibilitySettings
+            ),
+            usageFocus = AuraUsageFocusActions(
+                onOpenUsageAccess = ::openUsageAccessSettings,
+                onFocusModeEnabled = { enabled ->
+                    usageLimitTool.setFocusModeEnabled(enabled)
+                    refreshRedesignApp()
+                },
+                onSaveWindow = { start, end ->
+                    val startMinute = parseUsageTime(start)
+                    val endMinute = parseUsageTime(end)
+                    if (startMinute == null || endMinute == null) {
+                        Toast.makeText(this, "Use 24-hour time like 09:00 and 17:00.", Toast.LENGTH_LONG).show()
+                    } else {
+                        usageLimitTool.setFocusModeWindow(startMinute, endMinute)
+                        refreshRedesignApp()
+                    }
+                }
+            ),
+            listActions = createRedesignListActions(),
+            onLearnMoreOverlay = null,
+            onScreenShown = { destination ->
+                if (destination != AuraDestination.ScreenReading) {
+                    screenReadGeneration += 1
+                    screenReadThread?.interrupt()
+                    screenReadThread = null
+                    redesignScreenReading = AuraScreenReadingState()
+                }
+                refreshRedesignApp()
+            }
+        )
+    }
+
+    private fun requestRedesignPermission(permission: PermissionId) {
+        when (permission) {
+            PermissionId.Microphone -> {
+                pendingRedesignMicPermission = true
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+
+            PermissionId.Overlay -> {
+                try {
+                    startActivity(AuraOverlayPermission.requestIntent(this))
+                } catch (exception: RuntimeException) {
+                    Log.e("AuraSettings", "OVERLAY_PERMISSION_SETTINGS_FAILED", exception)
+                    Toast.makeText(this, "Open Android Settings and allow Aura to display over other apps.", Toast.LENGTH_LONG).show()
+                }
+            }
+            PermissionId.Accessibility -> openAccessibilitySettings()
+            PermissionId.UsageAccess -> openUsageAccessSettings()
+        }
+    }
+
+    private fun setRedesignOverlayEnabled(enabled: Boolean) {
+        if (enabled && !AuraOverlayPermission.has(this)) {
+            pendingOverlayEnableAfterPermission = true
+            requestRedesignPermission(PermissionId.Overlay)
+            return
+        }
+        pendingOverlayEnableAfterPermission = false
+        AuraPreferences.prefs(this).edit()
+            .putBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, enabled)
+            .apply()
+        if (enabled || canRunHotwordMode() || companionModeActive) {
+            AuraOverlayService.keepAlive(this, audioRequired = canRunHotwordMode() || companionModeActive)
+        } else {
+            AuraOverlayService.hide(this)
+        }
+        refreshRedesignApp()
+    }
+
+    private fun parseUsageTime(value: String): Int? {
+        val parts = value.trim().split(':')
+        if (parts.size != 2) return null
+        val hour = parts[0].toIntOrNull() ?: return null
+        val minute = parts[1].toIntOrNull() ?: return null
+        return if (hour in 0..23 && minute in 0..59) hour * 60 + minute else null
+    }
+
+    private fun ScreenReadDefaultMode.toStoredScreenReadMode() = when (this) {
+        ScreenReadDefaultMode.Full -> com.auraai.app.commands.ScreenReadMode.FULL
+        ScreenReadDefaultMode.MainContent -> com.auraai.app.commands.ScreenReadMode.MAIN_CONTENT
+        ScreenReadDefaultMode.Headings -> com.auraai.app.commands.ScreenReadMode.HEADINGS_ONLY
+        ScreenReadDefaultMode.Links -> com.auraai.app.commands.ScreenReadMode.LINKS_ONLY
+    }
+
+    private fun com.auraai.app.commands.ScreenReadMode.toRedesignScreenReadMode() = when (this) {
+        com.auraai.app.commands.ScreenReadMode.FULL -> ScreenReadDefaultMode.Full
+        com.auraai.app.commands.ScreenReadMode.MAIN_CONTENT -> ScreenReadDefaultMode.MainContent
+        com.auraai.app.commands.ScreenReadMode.HEADINGS_ONLY -> ScreenReadDefaultMode.Headings
+        com.auraai.app.commands.ScreenReadMode.LINKS_ONLY -> ScreenReadDefaultMode.Links
+    }
+
+    private fun showUnavailableDocument(title: String) {
+        redesignDialog = AuraFormDialogSpec(
+            title = title,
+            message = "$title information is not configured in this build.",
+            confirmLabel = "Got it",
+            cancelLabel = null,
+            onConfirm = {}
+        )
+    }
+
+    private fun isAuraVoiceInteractionRegistered(): Boolean {
+        val voiceServiceIntent = Intent(VoiceInteractionService.SERVICE_INTERFACE)
+            .setPackage(packageName)
+        val sessionServiceIntent = Intent("android.service.voice.VoiceInteractionSessionService")
+            .setPackage(packageName)
+        val hasVoiceService = packageManager.queryIntentServices(
+            voiceServiceIntent,
+            PackageManager.MATCH_DEFAULT_ONLY
+        ).any { it.serviceInfo.name == com.auraai.app.assistant.AuraVoiceInteractionService::class.java.name }
+        val hasSessionService = packageManager.queryIntentServices(
+            sessionServiceIntent,
+            PackageManager.MATCH_DEFAULT_ONLY
+        ).any { it.serviceInfo.name == com.auraai.app.assistant.AuraVoiceInteractionSessionService::class.java.name }
+        return hasVoiceService && hasSessionService
+    }
+
+    private fun isAuraVoiceInteractionActive(): Boolean =
+        isAuraVoiceInteractionRegistered() &&
+            VoiceInteractionService.isActiveService(
+                this,
+                ComponentName(this, com.auraai.app.assistant.AuraVoiceInteractionService::class.java)
+            )
+
+    private fun canRequestDefaultAssistant(): Boolean {
+        if (!isAuraVoiceInteractionRegistered()) return false
+        val roleAvailable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getSystemService(RoleManager::class.java)?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true
+        } else {
+            false
+        }
+        return roleAvailable ||
+            packageManager.resolveActivity(
+                Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),
+                PackageManager.MATCH_DEFAULT_ONLY
+            ) != null
+    }
+
+    private fun requestDefaultAssistantSelection() {
+        if (!isAuraVoiceInteractionRegistered()) {
+            Toast.makeText(this, "Aura's Android assistant service is unavailable in this build.", Toast.LENGTH_LONG).show()
+            refreshRedesignApp()
+            return
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            if (roleManager?.isRoleAvailable(RoleManager.ROLE_ASSISTANT) == true) {
+                if (roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)) {
+                    refreshRedesignApp()
+                    Toast.makeText(this, "Android already has Aura selected as the assistant.", Toast.LENGTH_LONG).show()
+                    return
+                }
+                assistantRoleSelectionLauncher.launch(
+                    roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
+                )
+                return
+            }
+        }
+
+        val settingsIntent = Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
+        if (packageManager.resolveActivity(settingsIntent, PackageManager.MATCH_DEFAULT_ONLY) == null) {
+            Toast.makeText(
+                this,
+                "This Android version does not expose a supported assistant-selection screen.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+        assistantRoleSelectionLauncher.launch(settingsIntent)
+    }
+
+    private fun refreshRedesignApp() {
+        if (!::auraAutomationRepository.isInitialized || !::auraMemoryRepository.isInitialized) return
+
+        val overlayPermission = if (AuraOverlayPermission.has(this)) {
+            PermissionStatus.Granted
+        } else {
+            PermissionStatus.NotGranted
+        }
+        val microphoneGranted =
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val accessibilityEnabled = AuraAccessibilityService.isEnabled(this)
+        val usageAccessEnabled = screenTimeTool.isUsageAccessEnabled()
+        val accessibilityState = when {
+            !accessibilityEnabled -> AccessibilityServiceState.Disabled
+            AuraAccessibilityService.get() == null -> AccessibilityServiceState.EnabledDisconnected
+            else -> AccessibilityServiceState.Enabled
+        }
+        val hotwordEnabled = AuraPreferences.isHotwordEnabled(this)
+        val assistantServiceRegistered = isAuraVoiceInteractionRegistered()
+        val defaultAssistantActive = assistantServiceRegistered && isAuraVoiceInteractionActive()
+        val assistantSelectionAvailable = assistantServiceRegistered && canRequestDefaultAssistant()
+        val activeMethod = AuraPreferences.prefs(this)
+            .getString(AuraPreferences.KEY_SELECTED_ACTIVATION_METHOD, null)
+            ?.let { saved -> runCatching { ActivationMethod.valueOf(saved) }.getOrNull() }
+            ?: if (hotwordEnabled) ActivationMethod.Hotword else ActivationMethod.TapToTalk
+        val companionTimeout = when (AuraPreferences.getCompanionTimeoutSeconds(this)) {
+            15 -> CompanionTimeout.Seconds15
+            60 -> CompanionTimeout.Minute1
+            300 -> CompanionTimeout.Minutes5
+            0 -> CompanionTimeout.Never
+            else -> CompanionTimeout.Seconds30
+        }
+        val focusSettings = usageLimitTool.getFocusModeSettings()
+        val currentTime = LocalTime.now()
+        val currentMinuteOfDay = currentTime.hour * 60 + currentTime.minute
+        val memoryLoad = runCatching { auraMemoryRepository.listEnabled() }
+        memoryLoad.exceptionOrNull()?.let { Log.e("AuraRedesign", "MEMORIES_LOAD_FAILED", it) }
+        val memories = memoryLoad.getOrNull().orEmpty()
+        val automationLoad = runCatching { auraAutomationRepository.list() }
+        automationLoad.exceptionOrNull()?.let { Log.e("AuraRedesign", "AUTOMATIONS_LOAD_FAILED", it) }
+        val automations = automationLoad.getOrNull().orEmpty()
+        val pendingTasksLoad = auraTaskService.list(AuraTaskStatus.PENDING)
+        val completedTasksLoad = auraTaskService.list(AuraTaskStatus.COMPLETED)
+        val appearance = AuraAppearance(
+            themeMode = when (AuraPreferences.getTheme(this)) {
+                AuraTheme.LIGHT -> RedesignThemeMode.Light
+                AuraTheme.DARK -> RedesignThemeMode.Dark
+                AuraTheme.SYSTEM -> RedesignThemeMode.System
+            },
+            edgeGlow = AuraPreferences.getEdgeGlow(this),
+            overlayTransparency = AuraPreferences.getOverlayTransparency(this),
+            textScale = AuraPreferences.getAppearanceTextScale(this),
+            reducedMotion = AuraPreferences.isReducedMotion(this),
+            highContrast = AuraPreferences.isHighContrast(this)
+        )
+        val activationDetail = when {
+            !microphoneGranted && activeMethod == ActivationMethod.Hotword ->
+                "Microphone access is needed for Hey Aura."
+            !AuraOverlayPermission.has(this) ->
+                "Allow Display over other apps so Aura can appear when summoned."
+            hotwordEnabled && AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.HOTWORD_LISTENING ->
+                "Hey Aura is listening for your wake phrase."
+            else -> "Aura is ready with ${activationLabel(activeMethod)}."
+        }
+        val readiness = when {
+            (!microphoneGranted && activeMethod == ActivationMethod.Hotword) ||
+                !AuraOverlayPermission.has(this) -> AuraReadiness.NeedsSetup
+            companionModePaused -> AuraReadiness.Paused
+            else -> AuraReadiness.Ready
+        }
+        val listedMemories = if (!AuraPreferences.isMemoryEnabled(this)) emptyList() else memories
+        val personalMemoryCount = listedMemories.count {
+            it.category.equals("personal", ignoreCase = true) ||
+                it.category.equals("preference", ignoreCase = true) ||
+                it.category.equals("goal", ignoreCase = true)
+        }
+        val savedAutomationItems = automations.map { automation ->
+            AuraListItem(
+                id = automation.id.toString(),
+                title = automation.name,
+                subtitle = automation.triggerPhrase,
+                meta = "${automation.executionCount} runs · " +
+                    (automation.lastExecutedAt?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it)) } ?: "Never run"),
+                enabled = automation.enabled
+            )
+        }
+        val memoryItems = listedMemories.map { memory ->
+            AuraListItem(
+                id = memory.id.toString(),
+                title = memory.content,
+                subtitle = memory.category,
+                meta = java.text.DateFormat.getDateInstance().format(java.util.Date(memory.updatedAt))
+            )
+        }
+        val privacyItem = AuraListItem(
+            id = "memory-enabled",
+            title = "Use local memory",
+            subtitle = "Memories remain on this device and are separate from chat history.",
+            enabled = AuraPreferences.isMemoryEnabled(this)
+        )
+        val loadedLists = redesignLists.toMutableMap()
+        loadedLists[AuraDestination.MemorySaved] = if (memoryLoad.isFailure) {
+            AuraListState.Error("Saved information could not be loaded.")
+        } else if (!AuraPreferences.isMemoryEnabled(this)) {
+            AuraListState.Empty("Local memory is turned off.")
+        } else if (memoryItems.isEmpty()) {
+            AuraListState.Empty("No saved information yet.")
+        } else {
+            AuraListState.Items(memoryItems)
+        }
+        loadedLists[AuraDestination.MemoryPersonalContext] = if (memoryLoad.isFailure) {
+            AuraListState.Error("Personal context could not be loaded.")
+        } else if (!AuraPreferences.isMemoryEnabled(this)) {
+            AuraListState.Empty("Local memory is turned off.")
+        } else {
+            val personal = memoryItems.filter { item ->
+                item.subtitle.equals("personal", ignoreCase = true) ||
+                    item.subtitle.equals("preference", ignoreCase = true) ||
+                    item.subtitle.equals("goal", ignoreCase = true)
+            }
+            if (personal.isEmpty()) AuraListState.Empty("No personal context has been saved.")
+            else AuraListState.Items(personal)
+        }
+        loadedLists[AuraDestination.MemoryPrivacy] = if (memoryLoad.isFailure) {
+            AuraListState.Error("Memory privacy settings could not be loaded.")
+        } else {
+            AuraListState.Items(listOf(privacyItem))
+        }
+        loadedLists[AuraDestination.AutomationRoutines] = if (automationLoad.isFailure) {
+            AuraListState.Error("Custom routines could not be loaded.")
+        } else if (savedAutomationItems.isEmpty()) {
+            AuraListState.Empty("No custom routines yet.")
+        } else {
+            AuraListState.Items(savedAutomationItems)
+        }
+        loadedLists[AuraDestination.AutomationTriggers] = if (automationLoad.isFailure) {
+            AuraListState.Error("Trigger phrases could not be loaded.")
+        } else if (savedAutomationItems.isEmpty()) {
+            AuraListState.Empty("No trigger phrases yet.")
+        } else {
+            AuraListState.Items(savedAutomationItems.map { it.copy(title = it.subtitle ?: it.title, subtitle = it.title) })
+        }
+        loadedLists[AuraDestination.AutomationHistory] = if (automationLoad.isFailure) {
+            AuraListState.Error("Automation history could not be loaded.")
+        } else {
+            automations.filter { it.lastExecutedAt != null }
+                .sortedByDescending { it.lastExecutedAt }
+                .map { automation ->
+                AuraListItem(
+                    id = automation.id.toString(),
+                    title = automation.name,
+                    subtitle = automation.triggerPhrase,
+                    meta = automation.lastExecutedAt?.let {
+                        java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))
+                    }
+                )
+                }.let { if (it.isEmpty()) AuraListState.Empty("No completed automation runs yet.") else AuraListState.Items(it) }
+        }
+        loadedLists[AuraDestination.FollowThrough] = when (pendingTasksLoad) {
+            is TaskOperation.Failure -> AuraListState.Error(pendingTasksLoad.message)
+            is TaskOperation.Success -> pendingTasksLoad.value
+                .map(::taskToListItem)
+                .let { if (it.isEmpty()) AuraListState.Empty("No pending tasks. Create one or use “task: …” in a command to review a suggestion.") else AuraListState.Items(it) }
+        }
+        loadedLists[AuraDestination.CompletedTasks] = when (completedTasksLoad) {
+            is TaskOperation.Failure -> AuraListState.Error(completedTasksLoad.message)
+            is TaskOperation.Success -> completedTasksLoad.value
+                .map(::taskToListItem)
+                .let { if (it.isEmpty()) AuraListState.Empty("Completed tasks will appear here.") else AuraListState.Items(it) }
+        }
+        redesignLists = loadedLists
+        val permissions = listOf(
+            PermissionItem(PermissionId.Microphone, if (microphoneGranted) PermissionStatus.Granted else PermissionStatus.NotGranted),
+            PermissionItem(PermissionId.Overlay, overlayPermission),
+            PermissionItem(
+                PermissionId.Accessibility,
+                when (accessibilityState) {
+                    AccessibilityServiceState.Enabled -> PermissionStatus.Granted
+                    AccessibilityServiceState.EnabledDisconnected -> PermissionStatus.NeedsAttention
+                    AccessibilityServiceState.Unavailable -> PermissionStatus.Unavailable
+                    else -> PermissionStatus.NotGranted
+                }
+            ),
+            PermissionItem(PermissionId.UsageAccess, if (usageAccessEnabled) PermissionStatus.Granted else PermissionStatus.NotGranted)
+        )
+        val overlayEnabled = AuraPreferences.prefs(this)
+            .getBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, false)
+        redesignAppModel = AuraAppModel(
+            appearance = appearance,
+            onboardingComplete = AuraPreferences.isOnboardingComplete(this),
+            permissions = permissions,
+            activationAvailable = buildSet {
+                add(ActivationMethod.Hotword)
+                add(ActivationMethod.TapToTalk)
+            },
+            activationSelected = activeMethod,
+            controlCentre = AuraControlCentreState(
+                readiness = readiness,
+                readinessDetail = activationDetail,
+                rows = mapOf(
+                    AuraDestination.VoiceActivation to AuraRowInfo(activationLabel(activeMethod)),
+                    AuraDestination.Appearance to AuraRowInfo(appearance.themeMode.name),
+                    AuraDestination.Permissions to AuraRowInfo(
+                        if (permissions.all { it.status == PermissionStatus.Granted }) "All granted" else "Setup needed",
+                        permissions.all { it.status == PermissionStatus.Granted }
+                    ),
+                    AuraDestination.Companion to AuraRowInfo(
+                        if (companionModeActive) "Active" else if (AuraPreferences.isCompanionEnabled(this)) "Enabled" else "Off",
+                        companionModeActive
+                    ),
+                    AuraDestination.Memory to AuraRowInfo(
+                        if (memoryLoad.isSuccess) "${memories.size} saved" else null
+                    ),
+                    AuraDestination.Automations to AuraRowInfo(
+                        if (automationLoad.isSuccess) "${automations.size} routines" else null
+                    ),
+                    AuraDestination.FollowThrough to AuraRowInfo(
+                        (pendingTasksLoad as? TaskOperation.Success)?.value?.size?.let { "$it pending" }
+                    ),
+                    AuraDestination.Accessibility to AuraRowInfo(
+                        if (accessibilityEnabled) "Enabled" else "Off",
+                        accessibilityEnabled
+                    ),
+                    AuraDestination.Overlay to AuraRowInfo(
+                        if (overlayEnabled) "Available" else "Off",
+                        overlayEnabled
+                    ),
+                    AuraDestination.UsageFocus to AuraRowInfo(
+                        if (focusSettings.enabled) "On" else "Off",
+                        focusSettings.enabled
+                    )
+                )
+            ),
+            voice = AuraVoiceSettingsState(
+                activeMethod = activeMethod,
+                availableMethods = buildSet {
+                    add(ActivationMethod.Hotword)
+                    add(ActivationMethod.TapToTalk)
+                },
+                hotwordEnabled = hotwordEnabled,
+                hotwordStatus = when {
+                    !hotwordEnabled -> HotwordStatus.NotListening
+                    !microphoneGranted || AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.UNAVAILABLE -> HotwordStatus.Unavailable
+                    AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.HOTWORD_LISTENING -> HotwordStatus.Listening
+                    else -> HotwordStatus.NotListening
+                },
+                voiceResponseOptions = listOf("Spoken", "Muted"),
+                voiceResponseIndex = if (AuraPreferences.prefs(this).getBoolean(AuraPreferences.KEY_SPEECH_MUTED, false)) 1 else 0,
+                canTestVoice = true,
+                defaultAssistantActive = defaultAssistantActive,
+                canRequestDefaultAssistant = assistantSelectionAvailable,
+                defaultAssistantUnavailableReason = when {
+                    !assistantServiceRegistered -> "The native Android assistant service is not registered."
+                    !assistantSelectionAvailable -> "This device does not expose a supported assistant-selection route."
+                    else -> null
+                }
+            ),
+            companion = AuraCompanionState(
+                enabled = AuraPreferences.isCompanionEnabled(this),
+                runtime = when {
+                    !companionModeActive -> CompanionRuntime.Inactive
+                    companionModePaused -> CompanionRuntime.Paused
+                    else -> CompanionRuntime.Active
+                },
+                timeout = companionTimeout,
+                autoResume = false,
+                endPhrase = AuraPreferences.getCompanionEndPhrase(this)
+            ),
+            accessibility = AuraAccessibilityState(accessibilityState),
+            overlayPermission = overlayPermission,
+            overlayEnabled = overlayEnabled,
+            usageFocus = AuraUsageFocusState(
+                usageAccess = if (usageAccessEnabled) PermissionStatus.Granted else PermissionStatus.NotGranted,
+                focusModeEnabled = focusSettings.enabled,
+                focusModeActive = usageLimitTool.isFocusModeActive(currentMinuteOfDay),
+                startTime = focusSettings.startMinutes?.let(::formatMinutesOfDay).orEmpty(),
+                endTime = focusSettings.endMinutes?.let(::formatMinutesOfDay).orEmpty()
+            ),
+            memoryHub = AuraMemoryHubState(
+                personalContext = if (memoryLoad.isFailure) null else
+                    personalMemoryCount.takeIf { it > 0 }?.let { "$it saved" },
+                saved = if (memoryLoad.isSuccess) "${listedMemories.size} saved" else null,
+                privacy = if (AuraPreferences.isMemoryEnabled(this)) "On-device memory is on" else "Off"
+            ),
+            automationsHub = AuraAutomationsHubState(
+                triggers = if (automationLoad.isSuccess) "${automations.size} trigger phrases" else null,
+                routines = if (automationLoad.isSuccess) "${automations.size} routines" else null,
+                history = if (automationLoad.isSuccess) "${automations.count { it.lastExecutedAt != null }} completed runs" else null
+            ),
+            lists = loadedLists,
+            about = AuraAboutState(
+                versionName = runCatching {
+                    packageManager.getPackageInfo(packageName, 0).versionName
+                }.getOrNull()
+            ),
+            screenReading = redesignScreenReading.copy(
+                defaultMode = AuraPreferences.getDefaultScreenReadMode(this).toRedesignScreenReadMode()
+            )
+        )
+    }
+
+    private fun activationLabel(method: ActivationMethod?): String = when (method) {
+        ActivationMethod.Hotword -> "Hey Aura"
+        ActivationMethod.TapToTalk -> "Tap to Talk"
+        null -> "No activation method"
+    }
+
+    private fun taskToListItem(task: AuraTask): AuraListItem {
+        val due = task.dueAt?.let {
+            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))
+        }
+        val supportingText = task.description ?: task.sourceContext
+        return AuraListItem(
+            id = task.id,
+            title = task.title,
+            subtitle = supportingText?.take(160) ?: "Source: ${task.source}",
+            meta = listOfNotNull(task.source, due?.let { "Due $it" }).joinToString(" · ")
+        )
+    }
+
+    private fun createRedesignListActions(): Map<AuraDestination, AuraListActions> {
+        val memoryMenus = listOf(
+            AuraItemMenu("Edit") { id -> editRedesignMemory(id) },
+            AuraItemMenu("Forget", destructive = true) { id -> confirmForgetRedesignMemory(id) }
+        )
+        val automationMenus = listOf(
+            AuraItemMenu("Edit") { id -> editRedesignAutomation(id) },
+            AuraItemMenu("Delete", destructive = true) { id -> confirmDeleteRedesignAutomation(id) }
+        )
+        val pendingTaskMenus = listOf(
+            AuraItemMenu("Edit task") { id -> editFollowThroughTask(id) },
+            AuraItemMenu("Mark complete") { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.COMPLETED) },
+            AuraItemMenu("Dismiss", destructive = true) { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.DISMISSED) }
+        )
+        val completedTaskMenus = listOf(
+            AuraItemMenu("Reopen task") { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.PENDING) },
+            AuraItemMenu("Dismiss", destructive = true) { id -> updateFollowThroughTaskStatus(id, AuraTaskStatus.DISMISSED) }
+        )
+        val memoryLists = listOf(AuraDestination.MemorySaved, AuraDestination.MemoryPersonalContext)
+        val automationLists = listOf(AuraDestination.AutomationTriggers, AuraDestination.AutomationRoutines)
+        return buildMap {
+            memoryLists.forEach { destination ->
+                put(
+                    destination,
+                    AuraListActions(
+                        onItemClick = ::editRedesignMemory,
+                        menu = memoryMenus,
+                        addLabel = "Save information",
+                        onAdd = { showRedesignMemoryEditor(null, destination == AuraDestination.MemoryPersonalContext) },
+                        onRetry = ::refreshRedesignApp
+                    )
+                )
+            }
+            put(
+                AuraDestination.MemoryPrivacy,
+                AuraListActions(
+                    onToggle = { id, enabled ->
+                        if (id == "memory-enabled") {
+                            AuraPreferences.setMemoryEnabled(this@MainActivity, enabled)
+                            refreshRedesignApp()
+                        }
+                    },
+                    menu = listOf(AuraItemMenu("Clear all memories", destructive = true) { confirmClearRedesignMemories() }),
+                    onRetry = ::refreshRedesignApp
+                )
+            )
+            automationLists.forEach { destination ->
+                put(
+                    destination,
+                    AuraListActions(
+                        onItemClick = ::editRedesignAutomation,
+                        onToggle = { id, enabled ->
+                            val changed = id.toLongOrNull()?.let { auraAutomationService.setEnabled(it, enabled) } ?: false
+                            if (!changed) Toast.makeText(this@MainActivity, "That automation could not be updated.", Toast.LENGTH_SHORT).show()
+                            refreshRedesignApp()
+                        },
+                        menu = automationMenus,
+                        addLabel = "Create routine",
+                        onAdd = { showRedesignAutomationEditor(null) },
+                        onRetry = ::refreshRedesignApp
+                    )
+                )
+            }
+            put(AuraDestination.AutomationHistory, AuraListActions(onRetry = ::refreshRedesignApp))
+            put(
+                AuraDestination.FollowThrough,
+                AuraListActions(
+                    onItemClick = ::showFollowThroughTaskDetails,
+                    menu = pendingTaskMenus,
+                    addLabel = "Create task",
+                    onAdd = { showFollowThroughTaskEditor(null) },
+                    onRetry = ::refreshRedesignApp
+                )
+            )
+            put(
+                AuraDestination.CompletedTasks,
+                AuraListActions(
+                    onItemClick = ::showFollowThroughTaskDetails,
+                    menu = completedTaskMenus,
+                    onRetry = ::refreshRedesignApp
+                )
+            )
+        }
+    }
+
+    private fun showTaskClarification(input: String, clarification: TaskSuggestion.NeedsClarification) {
+        redesignDialog = AuraFormDialogSpec(
+            title = "Clarify task details",
+            message = clarification.message,
+            fields = listOf(
+                AuraFormDialogField("Task title", clarification.title.orEmpty(), "What needs follow-through?"),
+                AuraFormDialogField("Due date/time (optional)", "", "yyyy-MM-dd HH:mm")
+            ),
+            confirmLabel = "Review and save",
+            onConfirm = { values ->
+                val title = values.getOrNull(0).orEmpty().trim()
+                val dueInput = values.getOrNull(1).orEmpty()
+                val dueAt = parseTaskTime(dueInput)
+                if (dueInput.isNotBlank() && dueAt == null) {
+                    Toast.makeText(this, "Use a valid local date and time: yyyy-MM-dd HH:mm.", Toast.LENGTH_LONG).show()
+                    return@AuraFormDialogSpec
+                }
+                when (val result = auraTaskService.create(
+                    NewAuraTask(
+                        title = title,
+                        dueAt = dueAt,
+                        source = "Aura voice/text command",
+                        sourceContext = input
+                    )
+                )) {
+                    is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    is TaskOperation.Success -> {
+                        if (result.value.alreadyExisted) {
+                            Toast.makeText(this, "An identical pending task already exists.", Toast.LENGTH_LONG).show()
+                        } else {
+                            Toast.makeText(this, "Task saved. You can add a reminder from the task details.", Toast.LENGTH_LONG).show()
+                        }
+                        refreshRedesignApp()
+                    }
+                }
+            }
+        )
+    }
+
+    private fun showFollowThroughTaskEditor(
+        existing: AuraTask?,
+        suggestion: NewAuraTask? = null
+    ) {
+        val initialTitle = existing?.title ?: suggestion?.title.orEmpty()
+        val initialDescription = existing?.description ?: suggestion?.description.orEmpty()
+        val initialDue = existing?.dueAt ?: suggestion?.dueAt
+        val initialReminder = existing?.reminderAt ?: suggestion?.reminderAt
+        val source = existing?.source ?: suggestion?.source ?: "manual entry"
+        val sourceContext = existing?.sourceContext ?: suggestion?.sourceContext
+        redesignDialog = AuraFormDialogSpec(
+            title = when {
+                existing != null -> "Edit task"
+                suggestion != null -> "Review task suggestion"
+                else -> "Create task"
+            },
+            message = buildString {
+                append("Source: ")
+                append(source)
+                sourceContext?.let { append("\n\nSupporting context: "); append(it) }
+                append("\n\nReminder delivery may be delayed by Android.")
+            },
+            fields = listOf(
+                AuraFormDialogField("Task title", initialTitle, "What needs follow-through?"),
+                AuraFormDialogField("Description (optional)", initialDescription, "Additional details", multiline = true),
+                AuraFormDialogField("Due date/time (optional)", formatTaskTime(initialDue), "yyyy-MM-dd HH:mm"),
+                AuraFormDialogField("Reminder time (optional)", formatTaskTime(initialReminder), "yyyy-MM-dd HH:mm")
+            ),
+            confirmLabel = if (existing == null) "Save task" else "Update task",
+            onConfirm = { values ->
+                val title = values.getOrNull(0).orEmpty().trim()
+                val description = values.getOrNull(1).orEmpty().trim().ifBlank { null }
+                val dueAt = parseTaskTime(values.getOrNull(2).orEmpty())
+                val reminderAt = parseTaskTime(values.getOrNull(3).orEmpty())
+                if (values.getOrNull(2).orEmpty().isNotBlank() && dueAt == null) {
+                    Toast.makeText(this, "Use a valid local date and time: yyyy-MM-dd HH:mm.", Toast.LENGTH_LONG).show()
+                    return@AuraFormDialogSpec
+                }
+                if (values.getOrNull(3).orEmpty().isNotBlank() && reminderAt == null) {
+                    Toast.makeText(this, "Use a valid local date and time: yyyy-MM-dd HH:mm.", Toast.LENGTH_LONG).show()
+                    return@AuraFormDialogSpec
+                }
+                if (existing == null) {
+                    when (val result = auraTaskService.create(
+                        NewAuraTask(
+                            title = title,
+                            description = description,
+                            dueAt = dueAt,
+                            source = source,
+                            sourceContext = sourceContext,
+                            reminderAt = reminderAt
+                        )
+                    )) {
+                        is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        is TaskOperation.Success -> {
+                            if (result.value.alreadyExisted) {
+                                Toast.makeText(this, "An identical pending task already exists.", Toast.LENGTH_LONG).show()
+                            } else {
+                                scheduleTaskReminder(result.value.task)
+                            }
+                            refreshRedesignApp()
+                        }
+                    }
+                } else {
+                    val updated = existing.copy(
+                        title = title,
+                        description = description,
+                        dueAt = dueAt,
+                        reminderAt = reminderAt
+                    )
+                    when (val result = auraTaskService.update(updated)) {
+                        is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                        is TaskOperation.Success -> {
+                            if (result.value) scheduleTaskReminder(updated)
+                            else Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_LONG).show()
+                            refreshRedesignApp()
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    private fun showFollowThroughTaskDetails(id: String) {
+        when (val result = auraTaskService.find(id)) {
+            is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+            is TaskOperation.Success -> result.value?.let(::showFollowThroughTaskEditor)
+                ?: Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun editFollowThroughTask(id: String) = showFollowThroughTaskDetails(id)
+
+    private fun updateFollowThroughTaskStatus(id: String, status: AuraTaskStatus) {
+        when (val result = auraTaskService.find(id)) {
+            is TaskOperation.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+            is TaskOperation.Success -> {
+                val task = result.value ?: run {
+                    Toast.makeText(this, "That task no longer exists.", Toast.LENGTH_SHORT).show()
+                    refreshRedesignApp()
+                    return
+                }
+                when (val update = auraTaskService.update(
+                    task.copy(status = status, reminderAt = if (status == AuraTaskStatus.PENDING) task.reminderAt else null)
+                )) {
+                    is TaskOperation.Failure -> Toast.makeText(this, update.message, Toast.LENGTH_LONG).show()
+                    is TaskOperation.Success -> {
+                        auraTaskReminderScheduler.cancel(id)
+                        refreshRedesignApp()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun formatTaskTime(timestamp: Long?): String = timestamp?.let {
+        LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), ZoneId.systemDefault())
+            .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT))
+    }.orEmpty()
+
+    private fun parseTaskTime(value: String): Long? {
+        if (value.isBlank()) return null
+        return try {
+            LocalDateTime.parse(value.trim(), DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.ROOT))
+                .atZone(ZoneId.systemDefault())
+                .toInstant()
+                .toEpochMilli()
+        } catch (_: DateTimeParseException) {
+            null
+        }
+    }
+
+    private fun scheduleTaskReminder(task: AuraTask) {
+        when (auraTaskReminderScheduler.schedule(task)) {
+            ReminderScheduleResult.SCHEDULED,
+            ReminderScheduleResult.CANCELLED,
+            ReminderScheduleResult.NOT_CONFIGURED -> Unit
+            ReminderScheduleResult.PERMISSION_REQUIRED -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                    !pendingTaskNotificationPermission
+                ) {
+                    pendingTaskNotificationPermission = true
+                    taskNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    Toast.makeText(this, "Enable Aura notifications in Android Settings to receive task reminders.", Toast.LENGTH_LONG).show()
+                }
+            }
+            ReminderScheduleResult.INVALID_TIME ->
+                Toast.makeText(this, "The reminder time has passed. Edit the task to choose a future time.", Toast.LENGTH_LONG).show()
+            ReminderScheduleResult.UNAVAILABLE ->
+                Toast.makeText(this, "Android could not schedule the reminder. The task is saved without a scheduled alert.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun schedulePendingTaskReminders() {
+        if (!::auraTaskService.isInitialized || !::auraTaskReminderScheduler.isInitialized) return
+        when (val result = auraTaskService.list(AuraTaskStatus.PENDING)) {
+            is TaskOperation.Failure -> Log.e("AuraTasks", "TASK_REMINDERS_LOAD_FAILED: ${result.message}")
+            is TaskOperation.Success -> result.value.forEach { task ->
+                if (task.reminderAt != null && task.reminderAt > System.currentTimeMillis()) {
+                    val scheduled = auraTaskReminderScheduler.schedule(task)
+                    if (scheduled == ReminderScheduleResult.UNAVAILABLE) {
+                        Log.e("AuraTasks", "TASK_REMINDER_SCHEDULE_FAILED task=${task.id}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showRedesignMemoryEditor(memory: AuraMemory?, personalContext: Boolean = false) {
+        redesignDialog = AuraFormDialogSpec(
+            title = if (memory == null) "Save information" else "Edit saved information",
+            fields = listOf(
+                AuraFormDialogField(
+                    label = "Information to remember",
+                    value = memory?.content.orEmpty(),
+                    placeholder = "Enter information",
+                    multiline = true
+                )
+            ),
+            confirmLabel = if (memory == null) "Save" else "Update",
+            onConfirm = { values ->
+                val content = values.firstOrNull().orEmpty().trim()
+                val result = if (memory == null) {
+                    auraMemoryService.create(
+                        content = content,
+                        source = "settings",
+                        category = if (personalContext) "personal" else "saved"
+                    )
+                } else {
+                    auraMemoryService.edit(memory.id, content, memory.category)
+                }
+                when (result) {
+                    is MemoryResult.Success<*> -> refreshRedesignApp()
+                    is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory before saving or editing information.", Toast.LENGTH_LONG).show()
+                    is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
+    private fun editRedesignMemory(id: String) {
+        val memoryId = id.toLongOrNull() ?: return
+        when (val result = auraMemoryService.get(memoryId)) {
+            is MemoryResult.Success -> result.value?.let { showRedesignMemoryEditor(it) }
+            is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory to edit saved information.", Toast.LENGTH_LONG).show()
+            is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun confirmForgetRedesignMemory(id: String) {
+        val memoryId = id.toLongOrNull() ?: return
+        redesignDialog = AuraFormDialogSpec(
+            title = "Forget this information?",
+            message = "This permanently removes the saved item from this device.",
+            confirmLabel = "Forget",
+            destructive = true,
+            onConfirm = {
+                when (val result = auraMemoryService.delete(memoryId)) {
+                    is MemoryResult.Success -> {
+                        if (!result.value) Toast.makeText(this, "That memory no longer exists.", Toast.LENGTH_SHORT).show()
+                        refreshRedesignApp()
+                    }
+                    is MemoryResult.Disabled -> Toast.makeText(this, "Turn on local memory to remove saved information.", Toast.LENGTH_LONG).show()
+                    is MemoryResult.Failure -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
+    private fun confirmClearRedesignMemories() {
+        redesignDialog = AuraFormDialogSpec(
+            title = "Clear local memories?",
+            message = "This permanently deletes every saved memory from this device.",
+            confirmLabel = "Clear all",
+            destructive = true,
+            onConfirm = {
+                try {
+                    val deletedCount = auraMemoryRepository.clear()
+                    Toast.makeText(this, "Cleared $deletedCount saved items.", Toast.LENGTH_SHORT).show()
+                    refreshRedesignApp()
+                } catch (exception: RuntimeException) {
+                    Log.e("AuraRedesign", "MEMORIES_CLEAR_FAILED", exception)
+                    Toast.makeText(this, "Saved information could not be cleared.", Toast.LENGTH_LONG).show()
+                }
+            }
+        )
+    }
+
+    private fun editRedesignAutomation(id: String) {
+        val automation = id.toLongOrNull()?.let(auraAutomationRepository::findById)
+        if (automation == null) {
+            Toast.makeText(this, "That automation no longer exists.", Toast.LENGTH_SHORT).show()
+            refreshRedesignApp()
+            return
+        }
+        showRedesignAutomationEditor(automation)
+    }
+
+    private fun showRedesignAutomationEditor(automation: AuraAutomation?) {
+        val encodedActions = JSONArray().apply {
+            automation?.actions.orEmpty().forEach { action ->
+                put(JSONObject().apply {
+                    put("toolName", action.toolName)
+                    put("arguments", JSONObject(action.arguments))
+                })
+            }
+        }.toString()
+        redesignDialog = AuraFormDialogSpec(
+            title = if (automation == null) "Create routine" else "Edit routine",
+            message = "Routines run registered offline tools. Use a JSON array of toolName and arguments objects.",
+            fields = listOf(
+                AuraFormDialogField("Routine name", automation?.name.orEmpty(), "Name"),
+                AuraFormDialogField("Trigger phrase", automation?.triggerPhrase.orEmpty(), "Phrase"),
+                AuraFormDialogField("Actions JSON", encodedActions, "JSON array", multiline = true)
+            ),
+            confirmLabel = if (automation == null) "Create" else "Save",
+            onConfirm = { values ->
+                val parsed = parseRedesignAutomationActions(values.getOrElse(2) { "" })
+                if (parsed == null) {
+                    Toast.makeText(this, "Enter a valid JSON array of registered tools and arguments.", Toast.LENGTH_LONG).show()
+                    return@AuraFormDialogSpec
+                }
+                val request = NewAuraAutomation(
+                    values.getOrElse(0) { "" },
+                    values.getOrElse(1) { "" },
+                    parsed
+                )
+                val result = if (automation == null) auraAutomationService.create(request)
+                else auraAutomationService.update(automation.id, request)
+                when (result) {
+                    is AutomationResult.Created -> refreshRedesignApp()
+                    is AutomationResult.Rejected -> Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    is AutomationResult.Executed -> Unit
+                }
+            }
+        )
+    }
+
+    private fun parseRedesignAutomationActions(encoded: String): List<AutomationAction>? = runCatching {
+        val array = JSONArray(encoded)
+        require(array.length() in 1..8)
+        (0 until array.length()).map { index ->
+            val item = array.getJSONObject(index)
+            val arguments = item.getJSONObject("arguments").let { json ->
+                json.keys().asSequence().associateWith { key ->
+                    when (val value = json.get(key)) {
+                        is Number -> if (value.toDouble() % 1.0 == 0.0) value.toInt() else value.toDouble()
+                        is String -> value
+                        is Boolean -> value
+                        else -> error("Unsupported automation argument.")
+                    }
+                }
+            }
+            AutomationAction(item.getString("toolName"), arguments)
+        }
+    }.getOrNull()?.takeIf { actions ->
+        actions.all { action ->
+            AuraToolContracts.names().contains(action.toolName) &&
+                AuraToolContracts.validateIntent(action.toolName, action.arguments) == null
+        }
+    }
+
+    private fun confirmDeleteRedesignAutomation(id: String) {
+        val automation = id.toLongOrNull()?.let(auraAutomationRepository::findById)
+        if (automation == null) {
+            Toast.makeText(this, "That automation no longer exists.", Toast.LENGTH_SHORT).show()
+            refreshRedesignApp()
+            return
+        }
+        redesignDialog = AuraFormDialogSpec(
+            title = "Delete routine?",
+            message = "${automation.name} · ${automation.triggerPhrase}",
+            confirmLabel = "Delete",
+            destructive = true,
+            onConfirm = {
+                if (!auraAutomationService.delete(automation.id)) {
+                    Toast.makeText(this, "That routine could not be deleted.", Toast.LENGTH_SHORT).show()
+                }
+                refreshRedesignApp()
+            }
+        )
+    }
+
+    private fun runRedesignScreenRead(action: ScreenReadAction) {
+        if (!AuraAccessibilityService.isEnabled(this)) {
+            redesignScreenReading = AuraScreenReadingState(
+                status = ScreenReadStatus.Blocked,
+                detail = "Aura Accessibility is disabled. Enable it to read the current screen."
+            )
+            refreshRedesignApp()
+            return
+        }
+        val service = AuraAccessibilityService.get()
+        if (service == null) {
+            redesignScreenReading = AuraScreenReadingState(
+                status = ScreenReadStatus.Blocked,
+                detail = "Aura Accessibility is enabled in Settings but is not currently connected. Reopen Accessibility settings or restart Aura."
+            )
+            refreshRedesignApp()
+            return
+        }
+        val mode = when (action) {
+            ScreenReadAction.Summarize -> com.auraai.app.commands.ScreenReadMode.FULL
+            ScreenReadAction.Explain -> com.auraai.app.commands.ScreenReadMode.MAIN_CONTENT
+            ScreenReadAction.KeyPoints -> com.auraai.app.commands.ScreenReadMode.HEADINGS_ONLY
+        }
+        redesignScreenReading = AuraScreenReadingState(
+            status = ScreenReadStatus.Reading,
+            busyAction = action
+        )
+        refreshRedesignApp()
+        screenReadGeneration += 1
+        val generation = screenReadGeneration
+        screenReadThread?.interrupt()
+        screenReadThread = Thread({
+            try {
+                val outcome = service.getScreenContent(mode)
+                if (Thread.currentThread().isInterrupted || generation != screenReadGeneration) return@Thread
+                when (outcome) {
+                    is ScreenReadOutcome.Unavailable -> runOnUiThread {
+                        if (generation != screenReadGeneration) return@runOnUiThread
+                        screenReadThread = null
+                        redesignScreenReading = AuraScreenReadingState(
+                            status = ScreenReadStatus.Unavailable,
+                            detail = screenReadFailureMessage(outcome.reason)
+                        )
+                        refreshRedesignApp()
+                    }
+                    is ScreenReadOutcome.Content -> {
+                        val summary = summarizeContent(outcome.text, mode)
+                        runOnUiThread {
+                            if (generation != screenReadGeneration) return@runOnUiThread
+                            screenReadThread = null
+                            redesignScreenReading = AuraScreenReadingState(
+                                status = ScreenReadStatus.Ready,
+                                preview = outcome.text.take(280),
+                                summary = summary
+                            )
+                            refreshRedesignApp()
+                            speechTool.speak(summary)
+                        }
+                    }
+                }
+            } catch (exception: RuntimeException) {
+                Log.e("AuraScreenReading", "SCREEN_READ_FAILED exception=${exception.javaClass.simpleName}")
+                runOnUiThread {
+                    if (generation != screenReadGeneration) return@runOnUiThread
+                    screenReadThread = null
+                    redesignScreenReading = AuraScreenReadingState(
+                        status = ScreenReadStatus.Unavailable,
+                        detail = "I can't access readable content in this app."
+                    )
+                    refreshRedesignApp()
+                }
+            }
+        }, "AuraScreenRead").also(Thread::start)
+    }
+
+    private fun stopRedesignScreenRead() {
+        screenReadGeneration += 1
+        screenReadThread?.interrupt()
+        screenReadThread = null
+        speechTool.stop()
+        redesignScreenReading = AuraScreenReadingState()
+        refreshRedesignApp()
+    }
+
+    private fun dismissAuraOverlay() {
+        cancelCompanionTimeout()
+        companionGeneration++
+        companionModeActive = false
+        companionModePaused = false
+        updateCompanionOverlayState()
+        speechTool.stop()
+        voiceInputTool.cancelCurrentRecognition()
+        AuraAudioCoordinator.setHotwordState(
+            if (canRunHotwordMode()) AuraHotwordState.IDLE else AuraHotwordState.DISABLED
+        )
+        AuraOverlayService.hide(this)
+        if (canRunHotwordMode()) requestHotwordRearm("overlay-dismissed")
     }
 
     private fun applySettingsPreferences() {
-        AuraPreferences.applyHotwordSafetyReset(this)
+        val preferredActivationSource = activationManager.preferredSource()
+        Log.d("AuraActivation", "AVAILABLE_SOURCES=${activationManager.availableSources().joinToString { "${it.source}:${it.available}" }} preferred=$preferredActivationSource")
+        val themeMode = when (AuraPreferences.getTheme(this)) {
+            AuraTheme.DARK -> AuraThemeMode.DARK
+            AuraTheme.LIGHT -> AuraThemeMode.LIGHT
+            AuraTheme.SYSTEM -> AuraThemeMode.SYSTEM
+        }
+        val textSize = when (AuraPreferences.getTextSize(this)) {
+            AuraTextSize.SMALL -> com.aura.ui.theme.AuraTextSize.SMALL
+            AuraTextSize.LARGE -> com.aura.ui.theme.AuraTextSize.LARGE
+            else -> com.aura.ui.theme.AuraTextSize.DEFAULT
+        }
+        AuraRuntime.settings = AuraSettings(themeMode = themeMode, textSize = textSize)
         voiceActivationMode = AuraPreferences.getVoiceActivationMode(this)
         isHotwordEnabled = AuraPreferences.isHotwordEnabled(this)
+        Log.i(
+            "AuraHotword",
+            "HOTWORD_SETTINGS enabled=$isHotwordEnabled mode=$voiceActivationMode microphoneGranted=${ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED}"
+        )
+        updateCompanionOverlayState()
+        if (!AuraPreferences.isCompanionEnabled(this) && companionModeActive) {
+            endCompanionMode("Companion Mode is off in Settings.")
+        }
         speechTool.setMuted(settingsPrefs.getBoolean(AuraPreferences.KEY_SPEECH_MUTED, false))
-        auraScreen.setTapToTalkVisible(voiceActivationMode == VoiceActivationMode.TAP_TO_TALK)
+        auraScreen.setTapToTalkVisible(true)
 
         if (!canRunHotwordMode()) {
-            Log.d("AuraVoice", "Hotword disabled or mode is Tap to Talk - stopping listener")
-            voiceInputTool.cancelCurrentRecognition()
-            AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
+           Log.d("AuraVoice", "Hotword disabled or microphone permission missing - stopping hotword listener")
+            if (companionModeActive) {
+                val phase = AuraAudioCoordinator.currentHotwordState()
+                if (companionModePaused) AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_PAUSED)
+                else if (AuraAudioCoordinator.currentOwner() == AuraAudioOwner.NONE &&
+                    phase !in setOf(AuraHotwordState.PROCESSING, AuraHotwordState.SPEAKING_RESPONSE, AuraHotwordState.SPEAKING_ACTIVATION)
+                ) AuraAudioCoordinator.setHotwordState(AuraHotwordState.STOPPING)
+            } else {
+                voiceInputTool.stopHotwordListening()
+                AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
+            }
         } else if (AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.DISABLED) {
             AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
         }
 
-        if (settingsPrefs.getBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, false) && Settings.canDrawOverlays(this)) {
-            val intent = Intent(this, AuraOverlayService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(intent)
-            } else {
-                startService(intent)
-            }
+        if (canRunHotwordMode()) {
+            AuraOverlayService.keepAlive(this, audioRequired = true)
+            Log.i("AuraHotword", "HOTWORD_RUNTIME_AVAILABLE foregroundService=true owner=${AuraAudioCoordinator.currentOwner()} state=${AuraAudioCoordinator.currentHotwordState()}")
+        }
+
+        if (settingsPrefs.getBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, false) && AuraOverlayPermission.has(this)) {
+            AuraOverlayService.keepAlive(this, audioRequired = canRunHotwordMode() || companionModeActive)
         }
     }
 
     override fun onResume() {
         super.onResume()
+        if (pendingOverlayEnableAfterPermission) {
+            pendingOverlayEnableAfterPermission = false
+            if (AuraOverlayPermission.has(this)) {
+                AuraPreferences.prefs(this).edit()
+                    .putBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, true)
+                    .apply()
+            } else {
+                AuraPreferences.prefs(this).edit()
+                    .putBoolean(AuraPreferences.KEY_OVERLAY_ENABLED, false)
+                    .apply()
+            }
+        }
         val currentTheme = AuraPreferences.getTheme(this)
         val currentTextSize = AuraPreferences.getTextSize(this)
-        if (::auraScreen.isInitialized && (currentTheme != appliedAuraTheme || currentTextSize != appliedAuraTextSize)) {
-            appliedAuraTheme = currentTheme
-            appliedAuraTextSize = currentTextSize
-            recreate()
-            return
+        appliedAuraTheme = currentTheme
+        appliedAuraTextSize = currentTextSize
+        if (AuraAccessibilityService.isEnabled(this) && voiceDialogueState is VoiceDialogueState.AwaitingAccessibilityConfirmation) {
+            auraScreen.hideAccessibilityConfirmation()
+            clearVoiceDialogue()
         }
+        auraScreen.setAccessibilityEnabled(AuraAccessibilityService.isEnabled(this))
         applySettingsPreferences()
-        requestHotwordRearm("activity-resume")
+        AuraRuntime.activationHandler = activationHandler
+        pendingOverlayPermissionActivation?.let { source ->
+            pendingOverlayPermissionActivation = null
+            if (AuraOverlayPermission.has(this)) {
+                handleActivation(source)
+            } else {
+                val message = "Aura still needs Display over other apps permission. Enable it in Android Settings to summon the overlay."
+                auraScreen.showStatus(message)
+                AuraRuntime.store.update {
+                    it.copy(
+                        state = AuraUiState.ERROR,
+                        statusOverride = message,
+                        notice = AuraNotice(message)
+                    )
+                }
+            }
+        }
+        resumeAudioAfterInterruption("activity-resume")
+        schedulePendingTaskReminders()
+        refreshRedesignApp()
     }
 
     override fun onPause() {
         super.onPause()
-        voiceInputTool.stopListening()
-    }
-
-    private fun toggleOverlay(enabled: Boolean) {
-        if (enabled) {
-            if (!Settings.canDrawOverlays(this)) {
-                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
-                startActivity(intent)
-                auraScreen.showToast("Please grant 'Display over other apps' permission.")
-            } else {
-                val intent = Intent(this, AuraOverlayService::class.java)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    startForegroundService(intent)
-                } else {
-                    startService(intent)
-                }
-            }
-        } else {
-            stopService(Intent(this, AuraOverlayService::class.java))
-        }
     }
 
     private fun toggleHotword(enabled: Boolean) {
+        AuraPreferences.setHotwordEnabled(this, enabled)
         isHotwordEnabled = enabled
-        if (enabled) {
-            voiceActivationMode = VoiceActivationMode.HOTWORD
+        applySettingsPreferences()
+        if (enabled && ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             requestHotwordRearm("hotword-toggle-on")
-        } else {
-            voiceActivationMode = VoiceActivationMode.TAP_TO_TALK
-            voiceInputTool.stopListening()
         }
     }
 
     override fun onDestroy() {
         isDestroyedForAura = true
         shouldAutoListen = false
+        cancelCompanionTimeout()
+        companionHandler.removeCallbacksAndMessages(null)
         unregisterReceiver(screenStateReceiver)
+        shareIntakeGeneration += 1
+        shareIntakeThread?.interrupt()
+        shareIntakeThread = null
+        attachmentGeneration += 1
+        attachmentIntakeThread?.interrupt()
+        attachmentIntakeThread = null
+        selectedLocalAttachment = null
+        if (AuraRuntime.activationHandler === activationHandler) {
+            AuraRuntime.activationHandler = null
+            AuraRuntime.callbacks = AuraCallbacks.None
+        }
         flashlightTool.release()
         speechTool.release()
         voiceInputTool.release()
@@ -596,12 +2478,220 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestVoiceInput() {
         markUserInteraction()
-        if (voiceActivationMode != VoiceActivationMode.TAP_TO_TALK) {
-            auraScreen.showStatus("Tap to Talk is disabled in voice activation mode.")
+        if (companionModeActive) {
+            if (companionModePaused) resumeCompanionMode() else auraScreen.showStatus("Companion Mode is already active.")
             return
         }
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         if (granted) startVoiceInput(AuraAudioOwner.TAP_TO_TALK) else microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    private fun requestStartCompanionMode() {
+        if (!AuraPreferences.isCompanionEnabled(this)) {
+            renderState(AssistantUiState.Error("Companion Mode is turned off in Settings."))
+            return
+        }
+        if (companionModeActive) {
+            if (companionModePaused) resumeCompanionMode() else auraScreen.showStatus("Companion Mode is already active.")
+            return
+        }
+        if (!AuraOverlayPermission.has(this)) {
+            requestOverlayPermission(ActivationSource.COMPANION_MODE)
+            return
+        }
+        val phase = AuraAudioCoordinator.currentHotwordState()
+        if (phase == AuraHotwordState.SPEAKING_ACTIVATION || phase == AuraHotwordState.SPEAKING_RESPONSE) {
+            renderState(AssistantUiState.Error("Finish the current response before starting Companion Mode."))
+            return
+        }
+        if (AuraAudioCoordinator.currentOwner() in setOf(AuraAudioOwner.COMMAND, AuraAudioOwner.TAP_TO_TALK)) {
+            renderState(AssistantUiState.Error("Finish the current listening session before starting Companion Mode."))
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            activateCompanionMode()
+        } else {
+            pendingCompanionStartAfterPermission = true
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    private fun activateCompanionMode() {
+        companionModeActive = true
+        companionModePaused = false
+        AuraOverlayService.show(this)
+        AuraOverlayService.keepAlive(this, audioRequired = true)
+        companionGeneration++
+        cancelCompanionTimeout()
+        isHotwordTriggered = false
+        activationUtteranceId = null
+        voiceInputTool.cancelCurrentRecognition()
+        updateCompanionOverlayState()
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_LISTENING)
+        AuraRuntime.store.update {
+            it.copy(state = AuraUiState.SPEAKING, statusOverride = "Companion Mode started")
+        }
+        speakCompanionStatus("Companion Mode started. I’m listening.")
+    }
+
+    private fun startCompanionListening() {
+        if (!companionModeActive || companionModePaused || isDestroyedForAura) return
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingCompanionStartAfterPermission = true
+            microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (AuraAudioCoordinator.currentOwner() != AuraAudioOwner.NONE) return
+        markUserInteraction()
+        AuraOverlayService.show(this)
+        AuraOverlayService.keepAlive(this, audioRequired = true)
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_LISTENING)
+        updateCompanionOverlayState()
+        voiceInputTool.startListening(AuraAudioOwner.COMMAND)
+        if (AuraAudioCoordinator.currentOwner() == AuraAudioOwner.COMMAND) scheduleCompanionTimeout()
+    }
+
+    private fun pauseCompanionMode() {
+        if (!companionModeActive) {
+            auraScreen.showStatus("Companion Mode is not active.")
+            return
+        }
+        companionModePaused = true
+        companionGeneration++
+        cancelCompanionTimeout()
+        voiceInputTool.cancelCurrentRecognition()
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_PAUSED)
+        updateCompanionOverlayState()
+        speakCompanionStatus("Companion Mode paused. Say Resume when you’re ready.")
+    }
+
+    private fun resumeCompanionMode() {
+        if (!companionModeActive) {
+            auraScreen.showStatus("Companion Mode is not active.")
+            return
+        }
+        companionModePaused = false
+        companionGeneration++
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_LISTENING)
+        updateCompanionOverlayState()
+        speakCompanionStatus("Resuming Companion Mode. I’m listening.")
+    }
+
+    private fun endCompanionMode(message: String, timedOut: Boolean = false) {
+        companionGeneration++
+        cancelCompanionTimeout()
+        voiceInputTool.cancelCurrentRecognition()
+        companionModeActive = false
+        companionModePaused = false
+        updateCompanionOverlayState()
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+        speakCompanionStatus(if (timedOut) "Companion Mode ended after inactivity." else message)
+    }
+
+    private fun speakCompanionStatus(message: String) {
+        auraScreen.showStatus(message)
+        if (speechTool.isMuted()) {
+            if (companionModeActive && !companionModePaused) {
+                Log.i("AuraCompanion", "COMPANION_STATUS_MUTED action=continue-listening")
+                startCompanionListening()
+            } else if (!companionModeActive) {
+                requestHotwordRearm("companion-status-muted")
+            }
+            return
+        }
+        val request = speechTool.speakForResult(message)
+        if (request.result != SpeechRequestResult.QUEUED) {
+            if (companionModeActive) pauseCompanionAfterSpeechFailure()
+            else requestHotwordRearm("companion-ended-without-tts")
+        }
+    }
+
+    private fun pauseCompanionAfterSpeechFailure() {
+        if (!companionModeActive) return
+        companionModePaused = true
+        companionGeneration++
+        cancelCompanionTimeout()
+        voiceInputTool.cancelCurrentRecognition()
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_PAUSED)
+        updateCompanionOverlayState()
+        auraScreen.showStatus("Companion Mode is paused because Aura could not finish speaking.")
+    }
+
+    private fun updateCompanionOverlayState() {
+        auraScreen.setCompanionMode(active = companionModeActive, paused = companionModePaused)
+        AuraRuntime.store.update {
+            it.copy(
+                companionModeActive = companionModeActive,
+                companionModePaused = companionModePaused,
+            )
+        }
+        Log.i(
+            "AuraCompanion",
+            "COMPANION_STATE active=$companionModeActive paused=$companionModePaused timeoutSeconds=${AuraPreferences.getCompanionTimeoutSeconds(this)}"
+        )
+    }
+
+    private fun scheduleCompanionTimeout() {
+        cancelCompanionTimeout()
+        val timeoutSeconds = AuraPreferences.getCompanionTimeoutSeconds(this)
+        if (timeoutSeconds <= 0) return
+        val generation = companionGeneration
+        companionTimeoutRunnable = Runnable {
+            if (generation == companionGeneration && companionModeActive && !companionModePaused) {
+                endCompanionMode("Conversation ended.", timedOut = true)
+            }
+        }.also { companionHandler.postDelayed(it, timeoutSeconds * 1_000L) }
+    }
+
+    private fun cancelCompanionTimeout() {
+        companionTimeoutRunnable?.let(companionHandler::removeCallbacks)
+        companionTimeoutRunnable = null
+    }
+
+    private fun scheduleHotwordRearmAfterFailure(reason: String) {
+        companionHandler.postDelayed({
+            if (!isDestroyedForAura &&
+                !companionModeActive &&
+                canRunHotwordMode() &&
+                AuraAudioCoordinator.currentOwner() == AuraAudioOwner.NONE &&
+                AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.ERROR_BACKOFF
+            ) {
+                Log.i("AuraHotword", "HOTWORD_AUDIO_FAILURE_RETRY reason=$reason")
+                AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                requestHotwordRearm(reason)
+            }
+        }, 2_000L)
+    }
+
+    private fun matchesCompanionEndPhrase(input: String): Boolean {
+        return CompanionModePolicy.matchesEndPhrase(input, AuraPreferences.getCompanionEndPhrase(this))
+    }
+
+    private fun resumeAudioAfterInterruption(reason: String) {
+        if (companionModeActive) {
+            if (companionModePaused) {
+                AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMPANION_PAUSED)
+                updateCompanionOverlayState()
+            } else if (AuraAudioCoordinator.currentHotwordState() in setOf(
+                    AuraHotwordState.SPEAKING_ACTIVATION,
+                    AuraHotwordState.SPEAKING_RESPONSE,
+                    AuraHotwordState.PROCESSING
+                )
+            ) {
+                return
+            } else if (AuraAudioCoordinator.currentOwner() == AuraAudioOwner.NONE) {
+                startCompanionListening()
+            }
+            return
+        }
+        if (AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.STOPPING && canRunHotwordMode()) {
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+        }
+        if (AuraAudioCoordinator.currentHotwordState() == AuraHotwordState.UNAVAILABLE && canRunHotwordMode()) {
+            Log.i("AuraHotword", "HOTWORD_RETRY_ON_RESUME reason=$reason")
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+        }
+        requestHotwordRearm(reason)
     }
 
     private fun startVoiceInput(owner: AuraAudioOwner) {
@@ -617,6 +2707,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun speakActivationPrompt() {
         AuraAudioCoordinator.setHotwordState(AuraHotwordState.SPEAKING_ACTIVATION)
+        AuraOverlayService.updateOverlayState(AuraUiState.ACTIVATING, "Hey Aura")
         val utteranceId = "activation-${UUID.randomUUID()}"
         activationUtteranceId = utteranceId
         val request = speechTool.speakForResult(
@@ -629,10 +2720,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         activationUtteranceId = null
-        isHotwordTriggered = false
-        Log.d("AuraVoice", "TTS_ACTIVATION_NOT_QUEUED result=${request.result}; command recognition not started")
-        AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
-        auraScreen.showStatus("I couldn't start the listening prompt. Try again.")
+        Log.w("AuraHotword", "TTS_ACTIVATION_NOT_QUEUED result=${request.result}; starting command recognition without prompt")
+        startVoiceInput(AuraAudioOwner.COMMAND)
     }
 
     private fun canRunHotword(): Boolean {
@@ -640,9 +2729,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun canRunHotwordMode(): Boolean {
-        return voiceActivationMode == VoiceActivationMode.HOTWORD &&
-            isHotwordEnabled &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+        return !companionModeActive &&
+            isHotwordListeningAllowed(
+                isHotwordEnabled,
+                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            ) &&
             voiceDialogueState == VoiceDialogueState.None
     }
 
@@ -666,7 +2757,7 @@ class MainActivity : AppCompatActivity() {
         val state = AuraAudioCoordinator.currentHotwordState()
         val owner = AuraAudioCoordinator.currentOwner()
         Log.d("AuraVoice", "HOTWORD_REARM_REQUEST reason=$reason owner=$owner state=$state triggered=$isHotwordTriggered activationUtterance=${activationUtteranceId != null}")
-        if (!canRunHotwordMode()) {
+        if (!canRunHotwordMode() || !AuraAudioCoordinator.canRearmHotword(companionModeActive)) {
             Log.d("AuraVoice", "HOTWORD_REARM_SKIPPED_STATE reason=$reason owner=$owner state=$state mode=false")
             return
         }
@@ -675,10 +2766,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
         Log.d("AuraVoice", "HOTWORD_REARM_STARTED reason=$reason owner=$owner state=$state")
+        AuraOverlayService.keepAlive(this, audioRequired = true)
         voiceInputTool.startHotwordListening()
     }
 
     private fun scheduleAutomaticListening() {
+        if (companionModeActive) {
+            shouldAutoListen = false
+            return
+        }
         if (!shouldAutoListen || isDestroyedForAura || voiceDialogueState == VoiceDialogueState.None) return
         shouldAutoListen = false
         auraScreen.rootView.postDelayed({
@@ -690,6 +2786,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleVoiceTranscript(transcript: String) {
+        if (companionModeActive) {
+            if (matchesCompanionEndPhrase(transcript)) {
+                endCompanionMode("Conversation ended.")
+                return
+            }
+            when (voiceCommandNormalizer.normalize(transcript)) {
+                "pause aura", "pause companion mode", "pause companion" -> {
+                    pauseCompanionMode()
+                    return
+                }
+                "resume", "resume aura", "resume companion mode" -> {
+                    resumeCompanionMode()
+                    return
+                }
+                "end conversation", "end companion mode", "stop companion mode" -> {
+                    endCompanionMode("Conversation ended.")
+                    return
+                }
+            }
+        }
         try {
             val normalized = voiceCommandNormalizer.normalize(transcript)
             auraScreen.showRecognizedCommand(normalized)
@@ -706,6 +2822,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleVoiceDialogueResponse(transcript: String) {
         val state = voiceDialogueState
+        if (state is VoiceDialogueState.AwaitingMemoryChoice) {
+            handleMemoryChoiceResponse(transcript)
+            return
+        }
         when (state) {
             is VoiceDialogueState.AwaitingMessageRecipient -> {
                 handleGuidedMessageRecipient(transcript)
@@ -1040,6 +3160,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleVoiceChoice(choiceIndex: Int) {
         when (val state = voiceDialogueState) {
+            is VoiceDialogueState.AwaitingMemoryChoice -> {
+                val memory = pendingMemoryChoices.getOrNull(choiceIndex)
+                if (memory == null) {
+                    val lastChoice = choiceWord(minOf(state.choiceCount, 5))
+                    repeatDialoguePrompt("That choice is unavailable. Say first through $lastChoice, or enter the memory text.")
+                } else {
+                    pendingMemoryChoices = emptyList()
+                    clearVoiceDialogue()
+                    confirmForgetMemory(memory)
+                }
+            }
             is VoiceDialogueState.AwaitingContactChoice -> {
                 val match = pendingContactChoices.getOrNull(choiceIndex)
                 if (match == null) repeatDialoguePrompt("That choice is unavailable. Say first through ${choiceWord(state.choiceCount)}.")
@@ -1079,11 +3210,33 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleMemoryChoiceResponse(transcript: String) {
+        when (val response = voiceDialogueInterpreter.interpret(transcript)) {
+            is VoiceDialogueResponse.Choice -> handleVoiceChoice(response.index)
+            VoiceDialogueResponse.Cancel, VoiceDialogueResponse.No -> cancelCurrentDialogue()
+            VoiceDialogueResponse.Repeat -> repeatDialoguePrompt()
+            else -> {
+                val normalized = transcript.trim().trim('"', '\'')
+                val memory = pendingMemoryChoices.firstOrNull {
+                    it.id.toString() == normalized || it.content.equals(normalized, ignoreCase = true)
+                }
+                if (memory != null) {
+                    pendingMemoryChoices = emptyList()
+                    clearVoiceDialogue()
+                    confirmForgetMemory(memory)
+                } else {
+                    repeatDialoguePrompt("I couldn't match that to a saved memory. Choose one of the listed memories.")
+                }
+            }
+        }
+    }
+
     private fun handleUnknownDialogueResponse() {
         when (voiceDialogueState) {
             is VoiceDialogueState.AwaitingContactChoice,
             is VoiceDialogueState.AwaitingAppChoice,
-            is VoiceDialogueState.AwaitingMessageContactChoice -> repeatDialoguePrompt("Please say first, second, third, fourth, fifth, cancel, or repeat.")
+            is VoiceDialogueState.AwaitingMessageContactChoice,
+            is VoiceDialogueState.AwaitingMemoryChoice -> repeatDialoguePrompt("Please say first, second, third, fourth, fifth, cancel, or repeat.")
             is VoiceDialogueState.AwaitingMessageRecipient -> repeatDialoguePrompt("Please say the name or phone number of the person you want to message, cancel, or repeat.")
             is VoiceDialogueState.AwaitingMessageBody -> repeatDialoguePrompt("Please say the message you want to draft, cancel, or repeat.")
             else -> repeatDialoguePrompt("Please say yes, no, cancel, or repeat.")
@@ -1100,6 +3253,7 @@ class MainActivity : AppCompatActivity() {
         is VoiceDialogueState.AwaitingAlarmConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingCallConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingContactChoice -> state.prompt
+        is VoiceDialogueState.AwaitingMemoryChoice -> state.prompt
         is VoiceDialogueState.AwaitingAppChoice -> state.prompt
         is VoiceDialogueState.AwaitingAppManagementConfirmation -> state.prompt
         is VoiceDialogueState.AwaitingMessageConfirmation -> state.prompt
@@ -1146,6 +3300,11 @@ class MainActivity : AppCompatActivity() {
                 clearVoiceDialogue()
                 renderState(AssistantUiState.Success("Message recipient selection cancelled."))
             }
+            is VoiceDialogueState.AwaitingMemoryChoice -> {
+                pendingMemoryChoices = emptyList()
+                clearVoiceDialogue()
+                renderState(AssistantUiState.Success("Memory selection cancelled."))
+            }
             is VoiceDialogueState.AwaitingAppChoice -> {
                 pendingAppChoices = emptyList()
                 auraScreen.hideAppChoices()
@@ -1172,6 +3331,8 @@ class MainActivity : AppCompatActivity() {
     private fun clearVoiceDialogue() {
         shouldAutoListen = false
         voiceDialogueState = VoiceDialogueState.None
+        pendingMemoryChoices = emptyList()
+        AuraRuntime.store.update { it.copy(confirmation = null) }
     }
 
     private fun choiceWord(count: Int): String = when (count) {
@@ -1192,6 +3353,26 @@ class MainActivity : AppCompatActivity() {
 
     private fun handleTypedCommand(input: String) {
         markUserInteraction()
+        if (companionModeActive && matchesCompanionEndPhrase(input)) {
+            endCompanionMode("Conversation ended.")
+            return
+        }
+        when (val suggestion = AuraTaskSuggestionParser.parse(input, source = "Aura voice/text command")) {
+            TaskSuggestion.NotATask -> Unit
+            is TaskSuggestion.Proposed -> {
+                showFollowThroughTaskEditor(null, suggestion.task)
+                return
+            }
+            is TaskSuggestion.NeedsClarification -> {
+                showTaskClarification(input, suggestion)
+                return
+            }
+        }
+        val dialogueState = voiceDialogueState
+        if (dialogueState is VoiceDialogueState.AwaitingMemoryChoice) {
+            handleMemoryChoiceResponse(input)
+            return
+        }
         auraScreen.hideAppChoices()
         auraScreen.hideContactChoices()
         auraScreen.hideAppManagementConfirmation()
@@ -1396,6 +3577,22 @@ class MainActivity : AppCompatActivity() {
                     auraScreen.clearCommandInput()
                     requestClearNotesConfirmation()
                 }
+                AuraCommand.StartCompanionMode -> {
+                    auraScreen.clearCommandInput()
+                    requestStartCompanionMode()
+                }
+                AuraCommand.PauseCompanionMode -> {
+                    auraScreen.clearCommandInput()
+                    pauseCompanionMode()
+                }
+                AuraCommand.ResumeCompanionMode -> {
+                    auraScreen.clearCommandInput()
+                    resumeCompanionMode()
+                }
+                AuraCommand.EndCompanionMode -> {
+                    auraScreen.clearCommandInput()
+                    endCompanionMode("Conversation ended.")
+                }
                 is AuraCommand.RememberMemory -> {
                     auraScreen.clearCommandInput()
                     requestMemoryCreateConfirmation(command.content)
@@ -1512,10 +3709,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (command.startsWith("add contact") || command.startsWith("create contact") || command.startsWith("new contact")) {
-            renderState(AssistantUiState.Error("To create a contact, provide a name and phone number, for example: add contact Alice number +234 812 345 6789."))
+            renderState(AssistantUiState.Error(AuraResponseCopy.MISSING_INFORMATION))
             return
         }
-        renderState(AssistantUiState.Error("I do not support that command yet. Try “send a message”, “add contact John 08012345678”, “open WhatsApp”, “call John”, or “set alarm for 7 AM.”"))
+        renderState(AssistantUiState.Error(AuraResponseCopy.UNSUPPORTED))
     }
 
     private fun openUrlCommand(url: String) {
@@ -1829,13 +4026,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestSmsConfirmation(phoneNumber: String, contactName: String?, message: String) {
-        pendingMessagePhoneNumber = phoneNumber
+        val request = validateSmsRequest(phoneNumber, message)
+        if (request == null) {
+            renderState(AssistantUiState.Error("I need a valid phone number and message to send."))
+            return
+        }
+        pendingMessagePhoneNumber = request.phoneNumber
         pendingMessageContactName = contactName
-        pendingMessageText = message
-        val target = if (contactName == null) phoneNumber else "$contactName ($phoneNumber)"
-        val prompt = "Send this message to $target? $message Say yes or no."
+        pendingMessageText = request.message
+        val target = if (contactName == null) request.phoneNumber else "$contactName (${request.phoneNumber})"
+        val prompt = "Send this message to $target? ${request.message} Say yes or no."
         voiceDialogueState = VoiceDialogueState.AwaitingSmsConfirmation(prompt)
-        auraScreen.showSmsConfirmation("Send this message to $target?\n\n$message\n\nSay yes or no.")
+        auraScreen.showSmsConfirmation("Send this message to $target?\n\n${request.message}\n\nSay yes or no.")
         renderDialoguePrompt(prompt)
     }
 
@@ -1843,13 +4045,17 @@ class MainActivity : AppCompatActivity() {
         if (pendingSmsSendInProgress) return
         val number = pendingMessagePhoneNumber
         val message = pendingMessageText
-        if (number.isNullOrBlank() || message.isNullOrBlank()) {
+        val confirmed = number?.let { candidate ->
+            message?.let { text -> validateSmsRequest(candidate, text) }
+        }
+        if (confirmed == null) {
             clearPendingMessage()
             clearVoiceDialogue()
-            renderState(AssistantUiState.Error("There is no pending SMS to send."))
+            renderState(AssistantUiState.Error("I need a valid phone number and message to send."))
             return
         }
 
+        confirmedSmsRequest = confirmed
         pendingSmsSendInProgress = true
         val granted = ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
         if (granted) sendConfirmedSms() else smsPermissionLauncher.launch(Manifest.permission.SEND_SMS)
@@ -1858,24 +4064,29 @@ class MainActivity : AppCompatActivity() {
     private fun sendConfirmedSms() {
         val number = pendingMessagePhoneNumber
         val message = pendingMessageText
-        if (number.isNullOrBlank() || message.isNullOrBlank()) {
+        val validated = if (number != null && message != null) validateSmsRequest(number, message) else null
+        if (validated == null || validated != confirmedSmsRequest) {
             pendingSmsSendInProgress = false
             clearVoiceDialogue()
             auraScreen.hideSmsConfirmation()
-            renderState(AssistantUiState.Error("There is no pending SMS to send."))
+            clearPendingMessage()
+            renderState(AssistantUiState.Error("The SMS details changed. Please confirm again."))
             return
         }
 
         auraScreen.hideSmsConfirmation()
-        clearPendingMessage()
+        pendingMessagePhoneNumber = null
+        pendingMessageContactName = null
+        pendingMessageText = null
         clearVoiceDialogue()
-        when (val result = smsTool.sendSms(number, message)) {
+        when (val result = smsTool.sendSms(validated.phoneNumber, validated.message)) {
             is ToolResult.Success -> renderState(AssistantUiState.Success(result.message))
             is ToolResult.Failure -> {
                 Log.e("AuraSMS", "SMS send failure: ${result.message}")
                 renderState(AssistantUiState.Error(result.message))
             }
         }
+        confirmedSmsRequest = null
         pendingSmsSendInProgress = false
     }
 
@@ -1918,9 +4129,14 @@ class MainActivity : AppCompatActivity() {
         pendingMessageContactName = null
         pendingMessageText = null
         pendingMessageContactChoices = emptyList()
+        confirmedSmsRequest = null
     }
 
     private fun requestAddContactConfirmation(name: String, number: String) {
+        if (!isValidContactData(name, number)) {
+            renderState(AssistantUiState.Error("I need a valid contact name and phone number."))
+            return
+        }
         pendingNewContactName = name
         pendingNewContactPhoneNumber = number
         val prompt = "Open the Contacts editor to add $name with $number? Say yes or no."
@@ -1960,6 +4176,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestDirectContactCreationConfirmation(name: String, number: String) {
+        if (!isValidContactData(name, number)) {
+            renderState(AssistantUiState.Error("I need a valid contact name and phone number."))
+            return
+        }
         pendingDirectContactName = name
         pendingDirectContactPhoneNumber = number
         val prompt = "Create this contact? Name: $name. Number: $number. Say yes or no."
@@ -2003,13 +4223,13 @@ class MainActivity : AppCompatActivity() {
                 when (val result = directContactTool.insertContact(name, number)) {
                     is ToolResult.Success -> runOnUiThread { renderState(AssistantUiState.Success(result.message)) }
                     is ToolResult.Failure -> {
-                        Log.e("AuraContacts", "Contact creation failure: ${result.message}")
+                        Log.w("AuraContacts", "CONTACT_RESULT status=failure operation=applyBatch")
                         runOnUiThread { renderState(AssistantUiState.Error(result.message)) }
                     }
                 }
             } catch (e: Exception) {
-                Log.e("AuraContacts", "Error during contact creation", e)
-                runOnUiThread { renderState(AssistantUiState.Error("Could not create contact.")) }
+                Log.e("AuraContacts", "CONTACT_RESULT status=failure operation=applyBatch exception=${e.javaClass.simpleName}")
+                runOnUiThread { renderState(AssistantUiState.Error("I couldn't complete that.")) }
             } finally {
                 directContactCreationInProgress = false
             }
@@ -2480,20 +4700,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestUsageLimitConfirmation(app: LaunchableApp, thresholdMinutes: Int) {
         pendingUsageLimitApp = app
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Set usage limit?")
-            .setMessage("Limit ${app.label} to $thresholdMinutes minutes today?")
-            .setNegativeButton("Cancel") { dialog, _ ->
-                pendingUsageLimitApp = null
-                dialog.dismiss()
-            }
-            .setPositiveButton("Set limit") { _, _ ->
+        requestRedesignConfirmation(
+            title = "Set usage limit?",
+            message = "Limit ${app.label} to $thresholdMinutes minutes today?",
+            confirmLabel = "Set limit",
+            onConfirm = {
                 val confirmedApp = pendingUsageLimitApp
                 pendingUsageLimitApp = null
                 if (confirmedApp != null) saveUsageLimitForApp(confirmedApp, thresholdMinutes)
+            },
+            onCancel = {
+                pendingUsageLimitApp = null
+                renderState(AssistantUiState.Idle)
             }
-            .setOnCancelListener { pendingUsageLimitApp = null }
-            .show()
+        )
     }
 
     private fun saveUsageLimitForApp(chosen: LaunchableApp, thresholdMinutes: Int) {
@@ -2593,27 +4813,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestClearNotesConfirmation() {
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Clear notes?")
-            .setMessage("This will delete all saved notes.")
-            .setNegativeButton("Cancel") { dialog, _ -> dialog.dismiss() }
-            .setPositiveButton("Clear") { _, _ -> clearNotes() }
-            .show()
+        requestRedesignConfirmation(
+            title = "Clear notes?",
+            message = "This will delete all saved notes.",
+            confirmLabel = "Clear",
+            onConfirm = ::clearNotes
+        )
     }
 
     private fun requestAutomationCreation(command: AuraCommand.CreateAutomation) {
-        AlertDialog.Builder(this)
-            .setTitle("Create automation?")
-            .setMessage("When you say \"${command.triggerPhrase}\", run ${command.actions.size} action(s).")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Create") { _, _ ->
+        requestRedesignConfirmation(
+            title = "Create automation?",
+            message = "When you say \"${command.triggerPhrase}\", run ${command.actions.size} action(s).",
+            confirmLabel = "Create",
+            onConfirm = {
                 when (val result = auraAutomationService.create(NewAuraAutomation(command.name, command.triggerPhrase, command.actions))) {
                     is AutomationResult.Created -> renderState(AssistantUiState.Success("Automation ${result.automation.name} was created."))
                     is AutomationResult.Rejected -> renderState(AssistantUiState.Error(result.message))
                     is AutomationResult.Executed -> Unit
                 }
             }
-            .show()
+        )
     }
 
     private fun listAutomations() {
@@ -2646,18 +4866,18 @@ class MainActivity : AppCompatActivity() {
             renderState(AssistantUiState.Error("I could not find an automation named $name."))
             return
         }
-        AlertDialog.Builder(this)
-            .setTitle("Delete automation?")
-            .setMessage(automation.name)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Delete") { _, _ ->
+        requestRedesignConfirmation(
+            title = "Delete automation?",
+            message = automation.name,
+            confirmLabel = "Delete",
+            onConfirm = {
                 renderState(if (auraAutomationService.delete(automation.id)) {
                     AssistantUiState.Success("Automation ${automation.name} was deleted.")
                 } else {
                     AssistantUiState.Error("That automation was already deleted.")
                 })
             }
-            .show()
+        )
     }
 
     private fun triggerAutomation(triggerPhrase: String) {
@@ -2673,18 +4893,18 @@ class MainActivity : AppCompatActivity() {
             renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to save this."))
             return
         }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Remember this?")
-            .setMessage(content)
-            .setNegativeButton("Cancel") { dialog, _ -> dialog.dismiss() }
-            .setPositiveButton("Remember") { _, _ ->
+        requestRedesignConfirmation(
+            title = "Remember this?",
+            message = content,
+            confirmLabel = "Remember",
+            onConfirm = {
                 when (val result = auraMemoryService.create(content, source = "user_command")) {
                     is MemoryResult.Success -> renderState(AssistantUiState.Success("I will remember that."))
                     MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
                     is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
                 }
             }
-            .show()
+        )
     }
 
     private fun searchMemories(query: String) {
@@ -2717,11 +4937,17 @@ class MainActivity : AppCompatActivity() {
             is MemoryResult.Success -> when (memoryMatchState(result.value)) {
                 MemoryMatchState.NO_MATCH -> renderState(AssistantUiState.Success("I could not find a memory matching $query."))
                 MemoryMatchState.UNIQUE -> confirmForgetMemory(result.value.single())
-                MemoryMatchState.AMBIGUOUS -> android.app.AlertDialog.Builder(this)
-                    .setTitle("Which memory should I forget?")
-                    .setItems(result.value.map { it.content }.toTypedArray()) { _, index -> confirmForgetMemory(result.value[index]) }
-                    .setNegativeButton("Cancel", null)
-                    .show()
+                MemoryMatchState.AMBIGUOUS -> {
+                    pendingMemoryChoices = result.value
+                    val availableChoices = minOf(result.value.size, 5)
+                    val choicePrompt = if (availableChoices == 1) "Say first" else "Say first through ${choiceWord(availableChoices)}"
+                    val prompt = "I found ${result.value.size} matching memories. $choicePrompt to choose, or enter the memory text, cancel, or repeat."
+                    val displayMessage = result.value.mapIndexed { index, memory ->
+                        "${index + 1}. ${memory.content}"
+                    }.joinToString(separator = "\n", prefix = "Choose a memory to forget:\n\n")
+                    voiceDialogueState = VoiceDialogueState.AwaitingMemoryChoice(prompt, result.value.size)
+                    renderDialoguePrompt(prompt, displayMessage)
+                }
             }
             MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off. Enable it in Settings to forget a memory."))
             is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
@@ -2729,18 +4955,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun confirmForgetMemory(memory: AuraMemory) {
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Forget this memory?")
-            .setMessage(memory.content)
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Forget") { _, _ ->
+        requestRedesignConfirmation(
+            title = "Forget this memory?",
+            message = memory.content,
+            confirmLabel = "Forget",
+            onConfirm = {
                 when (val result = auraMemoryService.delete(memory.id)) {
                     is MemoryResult.Success -> renderState(AssistantUiState.Success(if (result.value) "I forgot that memory." else "That memory was already removed."))
                     MemoryResult.Disabled -> renderState(AssistantUiState.Error("Local memory is turned off."))
                     is MemoryResult.Failure -> renderState(AssistantUiState.Error(result.message))
                 }
             }
-            .show()
+        )
     }
 
     private fun reportCurrentTime() {
@@ -2849,10 +5075,44 @@ class MainActivity : AppCompatActivity() {
         return if (minute == 0) "$hour12 $suffix" else String.format("%d:%02d %s", hour12, minute, suffix)
     }
 
-    private fun renderDialoguePrompt(message: String) {
+    private fun renderDialoguePrompt(message: String, displayMessage: String = message) {
         markUserInteraction()
         shouldAutoListen = true
-        auraScreen.showStatus(message)
+        auraScreen.showStatus(displayMessage)
+        val isConfirmation = when (voiceDialogueState) {
+            is VoiceDialogueState.AwaitingAlarmConfirmation,
+            is VoiceDialogueState.AwaitingCallConfirmation,
+            is VoiceDialogueState.AwaitingAppManagementConfirmation,
+            is VoiceDialogueState.AwaitingMessageConfirmation,
+            is VoiceDialogueState.AwaitingSmsConfirmation,
+            is VoiceDialogueState.AwaitingAddContactConfirmation,
+            is VoiceDialogueState.AwaitingDirectContactCreationConfirmation,
+            is VoiceDialogueState.AwaitingReminderConfirmation,
+            is VoiceDialogueState.AwaitingUsageAccessConfirmation,
+            is VoiceDialogueState.AwaitingAccessibilityConfirmation -> true
+            else -> false
+        }
+        if (isConfirmation) {
+            speechReturnUiState = AuraUiState.CONFIRMING
+            AuraRuntime.store.update {
+                it.copy(
+                    state = AuraUiState.CONFIRMING,
+                    statusOverride = message,
+                    confirmation = AuraConfirmation(title = message)
+                )
+            }
+        } else if (voiceDialogueState is VoiceDialogueState.AwaitingMemoryChoice) {
+            speechReturnUiState = AuraUiState.SUCCESS
+            AuraRuntime.store.update {
+                it.copy(
+                    state = AuraUiState.SUCCESS,
+                    statusOverride = displayMessage,
+                    confirmation = null,
+                    notice = null
+                )
+            }
+            AuraOverlayService.updateOverlayState(AuraUiState.SUCCESS, displayMessage)
+        }
         if (speechTool.isMuted()) {
             scheduleAutomaticListening()
         } else {
@@ -2860,26 +5120,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestRedesignConfirmation(
+        title: String,
+        message: String,
+        confirmLabel: String,
+        onConfirm: () -> Unit,
+        onCancel: () -> Unit = { renderState(AssistantUiState.Idle) }
+    ) {
+        pendingRedesignConfirmation = PendingRedesignConfirmation(onConfirm, onCancel)
+        speechReturnUiState = AuraUiState.CONFIRMING
+        AuraRuntime.store.update {
+            it.copy(
+                state = AuraUiState.CONFIRMING,
+                statusOverride = message,
+                confirmation = AuraConfirmation(
+                    title = title,
+                    description = message,
+                    confirmLabel = confirmLabel,
+                    cancelLabel = "Cancel"
+                ),
+                notice = null
+            )
+        }
+        AuraOverlayService.updateOverlayState(AuraUiState.CONFIRMING, message)
+    }
+
     private fun renderState(state: AssistantUiState) {
+        pendingRedesignConfirmation = null
         val visualState = when (state) {
             AssistantUiState.Idle -> AuraVisualState.IDLE
             is AssistantUiState.Processing -> AuraVisualState.THINKING
             is AssistantUiState.Success -> AuraVisualState.SUCCESS
-            is AssistantUiState.Error -> AuraVisualState.ERROR
+            is             AssistantUiState.Error -> AuraVisualState.ERROR
         }
         auraScreen.setVisualState(visualState)
-        AuraOverlayService.updateFloatingUi(visualState)
         val message = when (state) {
             AssistantUiState.Idle -> "Ready to help."
             is AssistantUiState.Processing -> state.message
             is AssistantUiState.Success -> state.message
-            is AssistantUiState.Error -> state.message
+            is AssistantUiState.Error -> AuraResponseCopy.forError(state.message)
         }
         auraScreen.showStatus(message)
+        val overlayState = when (state) {
+            AssistantUiState.Idle -> AuraUiState.DORMANT
+            is AssistantUiState.Processing -> AuraUiState.THINKING
+            is AssistantUiState.Success -> AuraUiState.SUCCESS
+            is AssistantUiState.Error -> AuraUiState.ERROR
+        }
+        speechReturnUiState = overlayState
+        AuraRuntime.store.update { it.copy(confirmation = null) }
+        AuraOverlayService.updateOverlayState(overlayState, message)
 
         if (state is AssistantUiState.Success) {
             auraScreen.showToast(message)
+            AuraRuntime.store.addMessage(AuraAuthor.AURA, message)
         }
+        if (state is AssistantUiState.Error) AuraRuntime.store.addMessage(AuraAuthor.AURA, message)
 
         // Only speak for meaningful outcomes or errors, not for purely internal status updates
         val shouldSpeak = state is AssistantUiState.Success || 
@@ -2887,13 +5183,21 @@ class MainActivity : AppCompatActivity() {
                          (state is AssistantUiState.Processing && !message.contains("Listening", ignoreCase = true))
 
         if (shouldSpeak && shouldSpeakForCurrentInteraction()) {
-            speechTool.speak(message)
+            if (companionModeActive && speechTool.isMuted()) {
+                Log.i("AuraCompanion", "COMPANION_TTS_SKIPPED reason=muted action=continue-listening")
+                startCompanionListening()
+            } else {
+                val utteranceId = speechTool.speak(message, listenAfterSpeech = false)
+                if (companionModeActive && utteranceId == null) {
+                    pauseCompanionAfterSpeechFailure()
+                }
+            }
         }
 
         // Automatically return to Idle after a success/error message to re-arm hotword detection
         if (state is AssistantUiState.Success || state is AssistantUiState.Error) {
             auraScreen.rootView.postDelayed({
-                if (!isDestroyedForAura && voiceDialogueState == VoiceDialogueState.None) {
+                if (!isDestroyedForAura && !companionModeActive && voiceDialogueState == VoiceDialogueState.None) {
                     renderState(AssistantUiState.Idle)
                 }
             }, 5000) // 5 second visible confirmation before returning to idle
@@ -2927,19 +5231,43 @@ class MainActivity : AppCompatActivity() {
             renderDialoguePrompt(prompt)
             return
         }
+        val service = AuraAccessibilityService.get()
+        if (service == null) {
+            renderState(AssistantUiState.Error("Aura Accessibility is enabled in Settings but is not currently connected. Reopen Accessibility settings or restart Aura."))
+            return
+        }
 
         pendingScreenReadRemainder = null
         renderState(AssistantUiState.Processing("Reading your screen..."))
         
         Thread {
-            // Using accessibility service directly to avoid MediaProjection dialogs
-            val content = AuraAccessibilityService.get()?.getScreenContent(readMode) ?: "I cannot access your screen content right now."
-            val summary = summarizeContent(content, readMode)
-            
-            runOnUiThread {
-                speechTool.speak(summary)
+            when (val outcome = service.getScreenContent(readMode)) {
+                is ScreenReadOutcome.Unavailable -> runOnUiThread {
+                    renderState(AssistantUiState.Error(screenReadFailureMessage(outcome.reason)))
+                }
+                is ScreenReadOutcome.Content -> {
+                    val summary = summarizeContent(outcome.text, readMode)
+                    runOnUiThread {
+                        renderState(AssistantUiState.Success(summary))
+                    }
+                }
             }
         }.start()
+    }
+
+    private fun screenReadFailureMessage(reason: ScreenReadUnavailableReason): String = when (reason) {
+        ScreenReadUnavailableReason.ServiceDisconnected ->
+            "Aura Accessibility is enabled in Settings but is not currently connected."
+        ScreenReadUnavailableReason.WindowRetrievalFailed ->
+            "Android did not provide the current app window to Aura."
+        ScreenReadUnavailableReason.NoTargetApplicationWindow ->
+            "Aura could not identify the app window you asked it to read."
+        ScreenReadUnavailableReason.TargetWindowUnavailable ->
+            "The selected app window is no longer available."
+        ScreenReadUnavailableReason.NoReadableContent ->
+            "This app did not expose readable, accessible text on the current screen."
+        ScreenReadUnavailableReason.TraversalFailed ->
+            "Aura could not safely retrieve readable content from this screen."
     }
 
     private fun handleStopReadingCommand() {
@@ -2990,10 +5318,21 @@ class MainActivity : AppCompatActivity() {
     private fun openAccessibilitySettings() {
         auraScreen.hideAccessibilityConfirmation()
         clearVoiceDialogue()
+        redesignDialog = AuraFormDialogSpec(
+            title = "Before enabling Aura Accessibility",
+            message = "When you explicitly ask Aura to read a screen, it may retrieve accessible visible text and descriptions from the current app. Password-marked fields are skipped. Aura uses the content for an on-device summary and does not write it to Aura storage or send it to an Aura cloud/AI provider. If spoken output is enabled, the resulting summary is passed to Android's selected text-to-speech engine. Reading does not run automatically, and some apps expose little or no readable text.",
+            confirmLabel = "Continue to Settings",
+            cancelLabel = "Cancel",
+            onConfirm = { openAndroidAccessibilitySettings() }
+        )
+    }
+
+    private fun openAndroidAccessibilitySettings() {
         try {
-            val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            startActivity(intent)
-        } catch (e: Exception) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            renderState(AssistantUiState.Error("Android did not provide Accessibility settings on this device."))
+        } catch (_: SecurityException) {
             renderState(AssistantUiState.Error("Could not open accessibility settings."))
         }
     }

@@ -17,6 +17,11 @@ sealed interface VoiceDialogueState {
         val choiceCount: Int
     ) : VoiceDialogueState
 
+    data class AwaitingMemoryChoice(
+        val prompt: String,
+        val choiceCount: Int
+    ) : VoiceDialogueState
+
     data class AwaitingAppChoice(
         val prompt: String,
         val choiceCount: Int

@@ -6,11 +6,13 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import com.auraai.app.tools.AuraResponseCopy
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
@@ -22,8 +24,10 @@ class VoiceInputTool(
     private val onError: (String) -> Unit,
     private val onHotwordDetected: () -> Unit = {},
     private val onHotwordIdle: (String) -> Unit = {},
+    private val onHotwordStatusChanged: () -> Unit = {},
     private val onAudioLevelChanged: (Float) -> Unit = {},
     private val onAudioActivityChanged: (Boolean) -> Unit = {},
+    private val onPartialTranscriptReceived: (String) -> Unit = {},
     private val isHotwordEnabled: () -> Boolean = { true }
 ) {
     private val tag = "AuraSpeech"
@@ -32,16 +36,21 @@ class VoiceInputTool(
 
     private data class RecognitionSession(
         val id: Long,
-        val owner: AuraAudioOwner,
+        val lease: AuraAudioLease,
         val isHotword: Boolean,
         val recognizer: SpeechRecognizer,
         var cancelled: Boolean = false,
         var completed: Boolean = false
-    )
+    ) {
+        val owner: AuraAudioOwner get() = lease.owner
+    }
 
     private var currentSession: RecognitionSession? = null
     private var hotwordDetectedLatch = false
     private var lastOwner = AuraAudioOwner.NONE
+    private var hotwordTransientErrorCount = 0
+    private var hotwordRetryRunnable: Runnable? = null
+    private var lastRmsDiagnosticAt = 0L
     private val nextSessionId = AtomicLong(1L)
 
     @Synchronized
@@ -52,57 +61,96 @@ class VoiceInputTool(
             AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
             return
         }
+        if (appContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.UNAVAILABLE)
+            logEvent("HOTWORD_PERMISSION_REQUIRED", null, null)
+            onHotwordStatusChanged()
+            return
+        }
         val state = AuraAudioCoordinator.currentHotwordState()
+        val currentOwner = AuraAudioCoordinator.currentOwner()
+        if (!AuraAudioCoordinator.canRearmHotword()) {
+            logEvent("HOTWORD_REARM_SKIPPED_STATE", currentSession, "owner=$currentOwner state=$state")
+            return
+        }
         if (state != AuraHotwordState.IDLE) {
             logEvent("HOTWORD_REARM_SKIPPED_STATE", currentSession, "state=$state")
             return
         }
         if (currentSession != null) {
-            logEvent("HOTWORD_START_SKIPPED_ALREADY_ACTIVE", currentSession, "active session")
+            logEvent("HOTWORD_START_SKIPPED_ALREADY_ACTIVE", currentSession, "owner=$currentOwner state=$state")
             return
         }
-        if (AuraAudioCoordinator.currentOwner() == AuraAudioOwner.HOTWORD) {
-            logEvent("HOTWORD_START_SKIPPED_ALREADY_ACTIVE", null, "owner hotword")
+        if (currentOwner != AuraAudioOwner.NONE) {
+            logEvent("HOTWORD_START_SKIPPED_OWNER_BUSY", null, "owner=$currentOwner state=$state")
             return
         }
-        if (!AuraAudioCoordinator.acquire(AuraAudioOwner.HOTWORD)) {
-            logEvent("HOTWORD_REARM_REJECTED", null, "audio owner busy")
+        val lease = AuraAudioCoordinator.acquireLease(AuraAudioOwner.HOTWORD)
+        if (lease == null) {
+            logEvent("HOTWORD_REARM_REJECTED", null, "audio owner busy currentOwner=$currentOwner")
             return
         }
 
         logEvent("HOTWORD_REARMED", null, "starting")
         lastOwner = AuraAudioOwner.HOTWORD
         AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_LISTENING)
-        startListeningInternal(isHotword = true)
+        startListeningInternal(lease, isHotword = true)
     }
 
     @Synchronized
     fun startListening(owner: AuraAudioOwner = AuraAudioOwner.TAP_TO_TALK) {
         val active = currentSession
-        if (active != null && !active.isHotword) {
-            logEvent("COMMAND_START_REJECTED", active, "command already active")
+        val currentOwner = AuraAudioCoordinator.currentOwner()
+        if (active != null) {
+            logEvent("COMMAND_START_REJECTED", active, "session already active currentOwner=$currentOwner")
             return
         }
-        if (active != null && active.isHotword) {
-            logEvent("COMMAND_START_REJECTED", active, "hotword still active")
+        if (currentOwner != AuraAudioOwner.NONE) {
+            logEvent("COMMAND_START_REJECTED", null, "audio owner busy current=$currentOwner requested=$owner")
+            onError(audioOwnerConflictMessage(currentOwner))
             return
         }
-        if (!AuraAudioCoordinator.acquire(owner)) {
-            logEvent("COMMAND_START_REJECTED", null, "audio owner busy current=${AuraAudioCoordinator.currentOwner()}")
-            onError("The microphone is busy. Please wait a moment and try again.")
+        if (appContext.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+            onError(AuraResponseCopy.PERMISSION_REQUIRED)
+            onHotwordIdle("command-permission-denied")
+            return
+        }
+        val lease = AuraAudioCoordinator.acquireLease(owner)
+        if (lease == null) {
+            val actualOwner = AuraAudioCoordinator.currentOwner()
+            logEvent("COMMAND_START_REJECTED", null, "audio owner busy current=$actualOwner")
+            onError(audioOwnerConflictMessage(actualOwner))
             return
         }
         logEvent("COMMAND_LISTENER_START_REQUESTED", null, "owner=$owner")
         lastOwner = owner
         AuraAudioCoordinator.setHotwordState(AuraHotwordState.COMMAND_LISTENING)
-        startListeningInternal(isHotword = false)
+        startListeningInternal(lease, isHotword = false)
     }
 
-    private fun startListeningInternal(isHotword: Boolean) {
+    private fun startListeningInternal(lease: AuraAudioLease, isHotword: Boolean) {
+        val activeSession = currentSession
+        if (activeSession != null) {
+            logEvent("RECOGNITION_START_BLOCKED", activeSession, "owner=${activeSession.owner} isHotword=${activeSession.isHotword}")
+            AuraAudioCoordinator.release(lease)
+            return
+        }
+
         logSpeechServices()
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-            AuraAudioCoordinator.release(if (isHotword) AuraAudioOwner.HOTWORD else lastOwner)
-            onError("Speech recognition is unavailable on this device.")
+            AuraAudioCoordinator.release(
+                lease,
+                if (isHotword) AuraHotwordState.UNAVAILABLE else AuraHotwordState.IDLE,
+            )
+            if (isHotword) {
+                logEvent("HOTWORD_RECOGNITION_UNAVAILABLE", null, null)
+                onHotwordStatusChanged()
+            }
+            else {
+                onError("Speech recognition is unavailable on this device.")
+                onHotwordIdle("recognition-unavailable")
+            }
             return
         }
 
@@ -110,35 +158,47 @@ class VoiceInputTool(
             SpeechRecognizer.createSpeechRecognizer(appContext)
         } catch (exception: Exception) {
             Log.d(tag, "RECOGNITION_CREATE_FAILED owner=${if (isHotword) AuraAudioOwner.HOTWORD else lastOwner} exception=${exception.javaClass.simpleName}")
-            AuraAudioCoordinator.release(if (isHotword) AuraAudioOwner.HOTWORD else lastOwner)
-            onError("Voice input could not start. Please try again.")
+            AuraAudioCoordinator.release(
+                lease,
+                if (isHotword && exception is SecurityException) AuraHotwordState.UNAVAILABLE
+                else if (isHotword) AuraHotwordState.ERROR_BACKOFF
+                else AuraHotwordState.IDLE,
+            )
+            if (isHotword && exception is SecurityException) {
+                logEvent("HOTWORD_PERMISSION_ERROR", null, exception.javaClass.simpleName)
+                onHotwordStatusChanged()
+            } else if (isHotword) scheduleHotwordRetry("recognizer-create-failed")
+            else {
+                onError(
+                    if (exception is SecurityException) AuraResponseCopy.PERMISSION_REQUIRED
+                    else "Aura couldn't initialize speech recognition. Please try again.",
+                )
+                onHotwordIdle("recognizer-create-failed")
+            }
             return
         }
 
         val session = RecognitionSession(
             id = nextSessionId.getAndIncrement(),
-            owner = if (isHotword) AuraAudioOwner.HOTWORD else lastOwner,
+            lease = lease,
             isHotword = isHotword,
             recognizer = recognizer
         )
         currentSession = session
         hotwordDetectedLatch = false
         logEvent("SESSION_CREATED", session, "recognizer=${System.identityHashCode(recognizer)}")
-        if (!isHotword) {
-            onListeningStarted()
-        }
-        recognizer.setRecognitionListener(createRecognitionListener(session.id))
-        logEvent("RECOGNITION_LISTENER_ATTACHED", session, "recognizer=${System.identityHashCode(recognizer)}")
-
-        val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true) // Always use partial for responsive hotword
-            if (!isHotword) putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak a command for Aura")
-            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-        }
-
         try {
+            if (!isHotword) onListeningStarted()
+            recognizer.setRecognitionListener(createRecognitionListener(session.id))
+            logEvent("RECOGNITION_LISTENER_ATTACHED", session, "recognizer=${System.identityHashCode(recognizer)}")
+
+            val recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+            }
+            Log.d(tag, "AUDIO_CAPTURE_PROVIDER=android.speech.SpeechRecognizer waveformSource=recognizer-rms rawPcmAvailable=false sessionId=${session.id}")
             logEvent(
                 if (isHotword) "HOTWORD_RECOGNIZER_STARTED" else "COMMAND_RECOGNIZER_STARTED",
                 session,
@@ -147,14 +207,36 @@ class VoiceInputTool(
             recognizer.startListening(recognizerIntent)
         } catch (exception: Exception) {
             Log.d(tag, "RECOGNITION_START_EXCEPTION session=${session.id} owner=${session.owner} exception=${exception.javaClass.simpleName}")
-            completeSession(session.id, destroy = true, reason = "startListening exception")
-            onError("I can't access the microphone right now.")
+            completeSession(
+                session.id,
+                destroy = true,
+                reason = "startListening exception",
+                stateAfterRelease = when {
+                    isHotword && exception is SecurityException -> AuraHotwordState.UNAVAILABLE
+                    isHotword -> AuraHotwordState.ERROR_BACKOFF
+                    else -> AuraHotwordState.IDLE
+                },
+            )
+            if (isHotword && exception is SecurityException) {
+                logEvent("HOTWORD_PERMISSION_ERROR", null, exception.javaClass.simpleName)
+                onHotwordStatusChanged()
+            } else if (isHotword) scheduleHotwordRetry("recognizer-start-failed")
+            else {
+                onError(
+                    if (exception is SecurityException) AuraResponseCopy.PERMISSION_REQUIRED
+                    else "Aura couldn't start microphone speech recognition. Please try again.",
+                )
+                AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                onHotwordIdle("recognizer-start-failed")
+            }
         }
     }
 
+    @Synchronized
     fun stopListening() {
         val session = currentSession ?: return
         logEvent("RECOGNITION_STOP_REQUESTED", session, "manual stop")
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.STOPPING)
         session.cancelled = true
         hotwordDetectedLatch = false
         try {
@@ -162,14 +244,38 @@ class VoiceInputTool(
         } catch (exception: Exception) {
             Log.d(tag, "RECOGNITION_STOP_EXCEPTION session=${session.id} owner=${session.owner} exception=${exception.javaClass.simpleName}")
         } finally {
-            completeSession(session.id, destroy = true, reason = "stop")
-            AuraAudioCoordinator.setHotwordState(
-                if (isHotwordEnabled()) AuraHotwordState.IDLE else AuraHotwordState.DISABLED
+            completeSession(
+                session.id,
+                destroy = true,
+                reason = "stop",
+                stateAfterRelease = if (session.isHotword) AuraHotwordState.STOPPING else AuraHotwordState.IDLE,
             )
-            if (!session.isHotword) onListeningFinished()
+            if (!session.isHotword) {
+                onListeningFinished()
+                onHotwordIdle("command-stopped")
+            }
         }
     }
 
+    @Synchronized
+    fun stopHotwordListening() {
+        hotwordRetryRunnable?.let(mainHandler::removeCallbacks)
+        hotwordRetryRunnable = null
+        currentSession?.takeIf { it.isHotword }?.let { session ->
+            session.cancelled = true
+            try {
+                session.recognizer.cancel()
+            } catch (exception: Exception) {
+                Log.d(tag, "HOTWORD_STOP_EXCEPTION session=${session.id} exception=${exception.javaClass.simpleName}")
+            } finally {
+                completeSession(session.id, destroy = true, reason = "hotword disabled")
+            }
+        }
+        hotwordDetectedLatch = false
+        AuraAudioCoordinator.setHotwordStateIfUnowned(AuraHotwordState.DISABLED)
+    }
+
+    @Synchronized
     fun cancelCurrentRecognition() {
         val session = currentSession ?: return
         logEvent(
@@ -187,6 +293,7 @@ class VoiceInputTool(
         }
     }
 
+    @Synchronized
     fun release() {
         Log.d(tag, "VOICE_INPUT_RELEASED timestamp=${System.currentTimeMillis()}")
         currentSession?.let { session ->
@@ -198,8 +305,12 @@ class VoiceInputTool(
             completeSession(session.id, destroy = true, reason = "release")
         }
         hotwordDetectedLatch = false
-        AuraAudioCoordinator.forceRelease()
-        AuraAudioCoordinator.setHotwordState(AuraHotwordState.DISABLED)
+        hotwordTransientErrorCount = 0
+        hotwordRetryRunnable?.let(mainHandler::removeCallbacks)
+        hotwordRetryRunnable = null
+        AuraAudioCoordinator.setHotwordStateIfUnowned(
+            if (isHotwordEnabled()) AuraHotwordState.IDLE else AuraHotwordState.DISABLED
+        )
         mainHandler.removeCallbacksAndMessages(null)
     }
 
@@ -208,6 +319,7 @@ class VoiceInputTool(
                     override fun onReadyForSpeech(params: Bundle?) {
                         val session = sessionOrIgnore(sessionId, "onReadyForSpeech") ?: return
                         logEvent(if (session.isHotword) "HOTWORD_ON_READY" else "COMMAND_ON_READY", session, null)
+                        if (session.isHotword) onHotwordStatusChanged()
                     }
 
                     override fun onBeginningOfSpeech() {
@@ -217,7 +329,14 @@ class VoiceInputTool(
                     }
 
                     override fun onRmsChanged(rmsdB: Float) {
-                        if (sessionOrIgnore(sessionId, "onRmsChanged") != null) onAudioLevelChanged(rmsdB)
+                        if (sessionOrIgnore(sessionId, "onRmsChanged") != null && rmsdB.isFinite()) {
+                            onAudioLevelChanged(rmsdB)
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastRmsDiagnosticAt >= RMS_DIAGNOSTIC_INTERVAL_MS) {
+                                lastRmsDiagnosticAt = now
+                                Log.d(tag, "AUDIO_RMS_SAMPLE sessionId=$sessionId rmsDb=${"%.1f".format(Locale.US, rmsdB)}")
+                            }
+                        }
                     }
 
                     override fun onBufferReceived(buffer: ByteArray?) = Unit
@@ -238,7 +357,18 @@ class VoiceInputTool(
                             tag,
                             "AURA_SPEECH_ERROR timestamp=${System.currentTimeMillis()} errorCode=$error errorName=$errorName sessionId=${session.id} owner=${session.owner} state=${AuraAudioCoordinator.currentHotwordState()} recognizer=${System.identityHashCode(session.recognizer)} cancelled=$wasCancelled"
                         )
-                        completeSession(sessionId, destroy = true, reason = "error $error")
+                        val releaseState = when {
+                            wasHotword && error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                                AuraHotwordState.UNAVAILABLE
+                            wasHotword -> AuraHotwordState.ERROR_BACKOFF
+                            else -> AuraHotwordState.IDLE
+                        }
+                        completeSession(
+                            sessionId,
+                            destroy = true,
+                            reason = "error $error",
+                            stateAfterRelease = releaseState,
+                        )
 
                         if (wasCancelled) {
                             return
@@ -247,13 +377,13 @@ class VoiceInputTool(
                         if (!wasHotword) {
                             onListeningFinished()
                             onError(errorMessage(error))
+                            onHotwordIdle("command-error-${speechErrorName(error)}")
+                        } else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                            logEvent("HOTWORD_TERMINAL_PERMISSION_ERROR", session, errorName)
+                            onHotwordStatusChanged()
+                            onHotwordIdle("permission-error")
                         } else {
-                            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
-                                onHotwordIdle(speechErrorName(error))
-                            } else {
-                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
-                            }
+                            scheduleHotwordRetry(errorName)
                         }
                     }
 
@@ -261,50 +391,61 @@ class VoiceInputTool(
                         val session = sessionOrIgnore(sessionId, "onResults") ?: return
                         val wasHotword = session.isHotword
                         logEvent(if (wasHotword) "HOTWORD_ON_RESULTS" else "COMMAND_ON_RESULTS", session, null)
-                        completeSession(sessionId, destroy = true, reason = "results")
-
-                        if (!wasHotword) onListeningFinished()
-
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
                         val transcript = matches.firstOrNull()?.trim().orEmpty()
+                        val hotwordMatch = wasHotword && isAuraHotword(transcript)
+                        val commandMatch = !wasHotword && transcript.isNotBlank()
+                        completeSession(
+                            sessionId,
+                            destroy = true,
+                            reason = "results",
+                            stateAfterRelease = when {
+                                hotwordMatch -> AuraHotwordState.HOTWORD_DETECTED
+                                commandMatch -> AuraHotwordState.PROCESSING
+                                else -> AuraHotwordState.IDLE
+                            },
+                        )
 
                         if (wasHotword) {
-                            if (isAuraHotword(transcript)) {
+                            if (hotwordMatch) {
+                                hotwordTransientErrorCount = 0
                                 logEvent("HOTWORD_DETECTED", session, "source=results")
-                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_DETECTED)
                                 emitHotwordDetected()
                             } else {
-                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
-                                onHotwordIdle("no-hotword-result")
+                                scheduleHotwordRetry("no-hotword-result")
                             }
                         } else {
+                            onListeningFinished()
                             if (transcript.isBlank()) {
-                                onError("I did not hear a command. Please try again.")
+                                onError(AuraResponseCopy.NO_SPEECH)
+                                onHotwordIdle("command-empty-result")
                                 return
                             }
-                            AuraAudioCoordinator.setHotwordState(AuraHotwordState.PROCESSING)
                             onTranscriptReceived(transcript)
                         }
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
                         val session = sessionOrIgnore(sessionId, "onPartialResults") ?: return
-                        if (session.isHotword && !hotwordDetectedLatch) {
-                            val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
-                            val transcript = matches.firstOrNull()?.trim().orEmpty()
-                            if (isAuraHotword(transcript)) {
-                                logEvent("HOTWORD_DETECTED", session, "source=partials")
-                                AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_DETECTED)
-                                hotwordDetectedLatch = true
-                                session.cancelled = true
-                                logEvent("HOTWORD_RECOGNIZER_CANCEL_REQUESTED", session, "hotword partial")
-                                try {
-                                    session.recognizer.cancel()
-                                } catch (_: Exception) {
-                                }
-                                completeSession(sessionId, destroy = true, reason = "hotword partial")
-                                emitHotwordDetected()
+                        val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                        val transcript = matches.firstOrNull()?.trim().orEmpty()
+                        if (session.isHotword) {
+                            if (!hotwordDetectedLatch && isAuraHotword(transcript)) {
+                                    logEvent("HOTWORD_DETECTED", session, "source=partials")
+                                    hotwordTransientErrorCount = 0
+                                    AuraAudioCoordinator.setHotwordState(AuraHotwordState.HOTWORD_DETECTED)
+                                    hotwordDetectedLatch = true
+                                    session.cancelled = true
+                                    logEvent("HOTWORD_RECOGNIZER_CANCEL_REQUESTED", session, "hotword partial")
+                                    try {
+                                        session.recognizer.cancel()
+                                    } catch (_: Exception) {
+                                    }
+                                    completeSession(sessionId, destroy = true, reason = "hotword partial")
+                                    emitHotwordDetected()
                             }
+                        } else if (transcript.isNotBlank()) {
+                            onPartialTranscriptReceived(transcript)
                         }
                     }
 
@@ -315,6 +456,7 @@ class VoiceInputTool(
                 }
     }
 
+    @Synchronized
     private fun sessionOrIgnore(sessionId: Long, callback: String): RecognitionSession? {
         val session = currentSession
         if (session == null || session.id != sessionId || session.completed) {
@@ -324,7 +466,13 @@ class VoiceInputTool(
         return session
     }
 
-    private fun completeSession(sessionId: Long, destroy: Boolean, reason: String): RecognitionSession? {
+    @Synchronized
+    private fun completeSession(
+        sessionId: Long,
+        destroy: Boolean,
+        reason: String,
+        stateAfterRelease: AuraHotwordState? = null,
+    ): RecognitionSession? {
         val session = currentSession ?: return null
         if (session.id != sessionId || session.completed) {
             Log.d(tag, "STALE_CALLBACK timestamp=${System.currentTimeMillis()} callback=complete sessionId=$sessionId owner=${AuraAudioCoordinator.currentOwner()} state=${AuraAudioCoordinator.currentHotwordState()}")
@@ -347,7 +495,7 @@ class VoiceInputTool(
                 Log.d(tag, "RECOGNITION_DESTROY_FAILED timestamp=${System.currentTimeMillis()} sessionId=${session.id} owner=${session.owner} exception=${exception.javaClass.simpleName}")
             }
         }
-        AuraAudioCoordinator.release(session.owner)
+        AuraAudioCoordinator.release(session.lease, stateAfterRelease)
         logEvent("SESSION_COMPLETED", session, reason)
         return session
     }
@@ -359,6 +507,36 @@ class VoiceInputTool(
         }
         Log.d(tag, "HOTWORD_DISARMED timestamp=${System.currentTimeMillis()} owner=${AuraAudioCoordinator.currentOwner()} state=${AuraAudioCoordinator.currentHotwordState()}")
         onHotwordDetected()
+    }
+
+    @Synchronized
+    private fun scheduleHotwordRetry(reason: String) {
+        hotwordTransientErrorCount += 1
+        val delayMs = hotwordRetryDelayMs(hotwordTransientErrorCount)
+        if (delayMs == null) {
+            AuraAudioCoordinator.setHotwordState(AuraHotwordState.UNAVAILABLE)
+            logEvent("HOTWORD_RECOVERY_EXHAUSTED", null, "reason=$reason attempts=$hotwordTransientErrorCount")
+            onHotwordStatusChanged()
+            onHotwordIdle("recovery-exhausted")
+            return
+        }
+        hotwordRetryRunnable?.let(mainHandler::removeCallbacks)
+        AuraAudioCoordinator.setHotwordState(AuraHotwordState.ERROR_BACKOFF)
+        onHotwordStatusChanged()
+        logEvent("HOTWORD_RETRY_SCHEDULED", currentSession, "reason=$reason attempt=$hotwordTransientErrorCount delayMs=$delayMs")
+        hotwordRetryRunnable = Runnable {
+            val state = AuraAudioCoordinator.currentHotwordState()
+            val owner = AuraAudioCoordinator.currentOwner()
+            if (state == AuraHotwordState.ERROR_BACKOFF && owner == AuraAudioOwner.NONE && isHotwordEnabled()) {
+                AuraAudioCoordinator.setHotwordState(AuraHotwordState.IDLE)
+                hotwordRetryRunnable = null
+                logEvent("HOTWORD_RETRY_READY", null, "reason=$reason")
+                onHotwordStatusChanged()
+                onHotwordIdle("retry-$reason")
+            } else {
+                logEvent("HOTWORD_RETRY_SKIPPED", null, "reason=$reason owner=$owner state=$state enabled=${isHotwordEnabled()}")
+            }
+        }.also { mainHandler.postDelayed(it, delayMs) }
     }
 
     private fun isAuraHotword(transcript: String): Boolean {
@@ -374,44 +552,18 @@ class VoiceInputTool(
     }
 
     private fun errorMessage(error: Int): String {
-        return when (error) {
-            SpeechRecognizer.ERROR_AUDIO -> {
-                "Voice input had an audio problem. Try again."
-            }
+        return speechErrorMessage(speechErrorName(error))
+    }
 
-            SpeechRecognizer.ERROR_CLIENT -> {
-                "Voice input was interrupted. Try again."
-            }
-
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
-                "Microphone permission is required for voice input."
-            }
-
-            SpeechRecognizer.ERROR_NETWORK,
-            SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> {
-                "Speech recognition needs a network connection right now."
-            }
-
-            SpeechRecognizer.ERROR_NO_MATCH -> {
-                "I did not understand that. Please try again."
-            }
-
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> {
-                "Voice input is busy. Please wait a moment and try again."
-            }
-
-            SpeechRecognizer.ERROR_SERVER -> {
-                "The speech recognition service is unavailable. Try again later."
-            }
-
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                "I did not hear anything. Please try again."
-            }
-
-            else -> {
-                "Voice input failed. Please try again."
-            }
-        }
+    internal fun speechErrorMessage(errorName: String): String = when (errorName) {
+        "ERROR_INSUFFICIENT_PERMISSIONS" -> AuraResponseCopy.PERMISSION_REQUIRED
+        "ERROR_NO_MATCH" -> AuraResponseCopy.UNCLEAR_SPEECH
+        "ERROR_SPEECH_TIMEOUT" -> AuraResponseCopy.NO_SPEECH
+        "ERROR_RECOGNIZER_BUSY" ->
+            "Android's speech recognizer is busy, possibly because another app is using audio. Close other voice-input sessions and try again."
+        "ERROR_AUDIO" ->
+            "Android could not initialize microphone capture. Check whether another app is using the microphone, then try again."
+        else -> AuraResponseCopy.EXECUTION_FAILED
     }
 
     private fun speechErrorName(error: Int): String {
@@ -455,6 +607,7 @@ class VoiceInputTool(
     }
 
     private companion object {
+        const val RMS_DIAGNOSTIC_INTERVAL_MS = 5_000L
         const val RecognitionServiceIntent = "android.speech.RecognitionService"
     }
 }

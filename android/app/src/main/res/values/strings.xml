@@ -1,4 +1,4 @@
 ﻿<resources>
     <string name="app_name">Aura AI</string>
-    <string name="accessibility_service_description">Aura uses this to read and summarize what is on your screen when you ask.</string>
+    <string name="accessibility_service_description">When you explicitly ask Aura to read your screen, this service retrieves accessible visible text and descriptions from the current app. Password-marked fields are skipped. This feature does not read automatically or write retrieved screen content to Aura storage.</string>
 </resources>

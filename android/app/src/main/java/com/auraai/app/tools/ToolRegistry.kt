@@ -263,19 +263,19 @@ class ToolRegistry(contracts: Collection<ToolContract>) {
 object ErrorRecovery {
     fun message(reason: ToolFailureReason, detail: String? = null): String = when (reason) {
         ToolFailureReason.UNKNOWN_TOOL,
-        ToolFailureReason.UNSUPPORTED_COMMAND -> "I do not support that command yet. Please try another command."
-        ToolFailureReason.MISSING_PARAMETER -> "I need one more detail. ${detail.orEmpty()}"
+        ToolFailureReason.UNSUPPORTED_COMMAND -> AuraResponseCopy.UNSUPPORTED
+        ToolFailureReason.MISSING_PARAMETER,
         ToolFailureReason.INVALID_PARAMETER,
-        ToolFailureReason.INVALID_ARGUMENTS -> "Those details are not valid. ${detail.orEmpty()}"
+        ToolFailureReason.INVALID_ARGUMENTS -> AuraResponseCopy.MISSING_INFORMATION
         ToolFailureReason.AMBIGUOUS -> detail ?: "I found more than one match. Which one do you mean?"
-        ToolFailureReason.SPEECH_NO_RESULT -> "I did not hear a command. Please try again."
-        ToolFailureReason.LOW_CONFIDENCE -> "I am not sure what you mean. Please rephrase that command."
+        ToolFailureReason.SPEECH_NO_RESULT -> AuraResponseCopy.NO_SPEECH
+        ToolFailureReason.LOW_CONFIDENCE -> AuraResponseCopy.UNCLEAR_SPEECH
         ToolFailureReason.CLARIFICATION_REQUIRED -> detail ?: "Please clarify what you want me to do."
         ToolFailureReason.CONFIRMATION_REQUIRED -> "This action needs your confirmation."
-        ToolFailureReason.PERMISSION_DENIED -> detail ?: "The required permission was denied."
+        ToolFailureReason.PERMISSION_DENIED -> AuraResponseCopy.PERMISSION_REQUIRED
         ToolFailureReason.CANCELLED -> "The action was cancelled."
         ToolFailureReason.TIMEOUT -> "The action timed out. Please try again."
-        ToolFailureReason.EXECUTION_FAILED -> detail ?: "The action failed before it could complete."
+        ToolFailureReason.EXECUTION_FAILED -> AuraResponseCopy.EXECUTION_FAILED
         ToolFailureReason.VERIFICATION_FAILED -> "I could not verify that the action succeeded. Please check before trying again."
     }
 }

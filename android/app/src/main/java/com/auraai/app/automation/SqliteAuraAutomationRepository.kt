@@ -56,6 +56,16 @@ class SqliteAuraAutomationRepository(context: Context) : SQLiteOpenHelper(
         null
     ).firstOrNull()
 
+    override fun update(id: Long, automation: NewAuraAutomation, timestamp: Long): Boolean {
+        val values = ContentValues().apply {
+            put(COLUMN_NAME, automation.name)
+            put(COLUMN_TRIGGER, automation.triggerPhrase)
+            put(COLUMN_ACTIONS, encodeActions(automation.actions))
+            put(COLUMN_UPDATED_AT, timestamp)
+        }
+        return writableDatabase.update(TABLE_AUTOMATIONS, values, "$COLUMN_ID = ?", arrayOf(id.toString())) > 0
+    }
+
     override fun setEnabled(id: Long, enabled: Boolean, timestamp: Long): Boolean {
         val values = ContentValues().apply {
             put(COLUMN_ENABLED, if (enabled) 1 else 0)

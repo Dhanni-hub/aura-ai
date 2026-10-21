@@ -26,6 +26,14 @@ class CommandRouter {
 
             isPhoneDoctorCommand(command) -> AuraCommand.PhoneHealthReport
 
+            command in setOf("start companion mode", "start companion", "begin companion mode") -> AuraCommand.StartCompanionMode
+
+            command in setOf("pause aura", "pause companion mode", "pause companion") -> AuraCommand.PauseCompanionMode
+
+            command in setOf("resume", "resume companion mode", "resume aura") -> AuraCommand.ResumeCompanionMode
+
+            command in setOf("end conversation", "end companion mode", "stop companion mode") -> AuraCommand.EndCompanionMode
+
             command.startsWith("remember") -> parseRememberMemory(command)
 
             command in setOf("show my memories", "show memories", "list my memories", "list memories", "what do you remember") -> AuraCommand.ListMemories

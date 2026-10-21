@@ -134,6 +134,14 @@ sealed interface AuraCommand {
 
     data object ClearNotes : AuraCommand
 
+    data object StartCompanionMode : AuraCommand
+
+    data object PauseCompanionMode : AuraCommand
+
+    data object ResumeCompanionMode : AuraCommand
+
+    data object EndCompanionMode : AuraCommand
+
     data class RememberMemory(
         val content: String
     ) : AuraCommand

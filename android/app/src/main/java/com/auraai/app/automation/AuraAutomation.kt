@@ -28,6 +28,7 @@ interface AuraAutomationRepository {
     fun list(): List<AuraAutomation>
     fun findById(id: Long): AuraAutomation?
     fun findByTriggerPhrase(triggerPhrase: String): AuraAutomation?
+    fun update(id: Long, automation: NewAuraAutomation, timestamp: Long): Boolean
     fun setEnabled(id: Long, enabled: Boolean, timestamp: Long): Boolean
     fun delete(id: Long): Boolean
     fun recordExecution(id: Long, timestamp: Long): Boolean

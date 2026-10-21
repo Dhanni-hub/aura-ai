@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.auraai.app.settings.CompanionModePolicy
 
 class ParsedIntentTest {
     private val router = CommandRouter()
@@ -96,5 +97,21 @@ class ParsedIntentTest {
     fun incompleteMemoryCommandsAskForTheMissingDetail() {
         assertEquals("What should I remember?", router.parseIntent("Remember that.").clarificationReason)
         assertEquals("Which memory should I forget?", router.parseIntent("Forget my memory.").clarificationReason)
+    }
+
+    @Test
+    fun companionModeCommandsMapToStructuredIntents() {
+        assertEquals("companion.start", router.parseIntent("Start companion mode").intentType)
+        assertEquals("companion.pause", router.parseIntent("Pause Aura").intentType)
+        assertEquals("companion.resume", router.parseIntent("Resume").intentType)
+        assertEquals("companion.end", router.parseIntent("End conversation").intentType)
+    }
+
+    @Test
+    fun companionEndPhraseMatchesDefaultAndCustomPhrase() {
+        assertTrue(CompanionModePolicy.matchesEndPhrase("That’s all, Aura.", "That's all, Aura"))
+        assertTrue(CompanionModePolicy.matchesEndPhrase("good night aura", "Good night, Aura"))
+        assertFalse(CompanionModePolicy.matchesEndPhrase("good morning aura", "Good night, Aura"))
+        assertEquals(listOf(15, 30, 60, 300, 0), CompanionModePolicy.INACTIVITY_TIMEOUT_SECONDS)
     }
 }

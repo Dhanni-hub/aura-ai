@@ -34,6 +34,30 @@ class AuraAutomationService(
         return AutomationResult.Created(repository.insert(NewAuraAutomation(name, trigger, request.actions), now()))
     }
 
+    fun update(id: Long, request: NewAuraAutomation): AutomationResult {
+        val existing = repository.findById(id) ?: return AutomationResult.Rejected("That automation no longer exists.")
+        val name = request.name.trim()
+        val trigger = request.triggerPhrase.trim()
+        if (name.isBlank() || trigger.isBlank() || request.actions.isEmpty()) {
+            return AutomationResult.Rejected("An automation needs a name, trigger phrase, and at least one action.")
+        }
+        request.actions.forEach { action ->
+            if (!registry.isOfflineCapable(action.toolName)) {
+                return AutomationResult.Rejected("Automation action is not available offline: ${action.toolName}")
+            }
+            registry.validate(action.toolName, action.arguments)?.let { return AutomationResult.Rejected(it.message) }
+        }
+        val duplicate = repository.list().firstOrNull {
+            it.id != id && it.triggerPhrase.equals(trigger, ignoreCase = true)
+        }
+        if (duplicate != null) return AutomationResult.Rejected("Another automation already uses that trigger phrase.")
+        return if (repository.update(id, NewAuraAutomation(name, trigger, request.actions), now())) {
+            AutomationResult.Created(repository.findById(id) ?: existing)
+        } else {
+            AutomationResult.Rejected("I could not update that automation.")
+        }
+    }
+
     fun execute(triggerPhrase: String, context: ToolExecutionContext = ToolExecutionContext()): AutomationResult {
         val automation = repository.findByTriggerPhrase(triggerPhrase)
             ?: return AutomationResult.Rejected("I could not find an enabled automation for that phrase.")

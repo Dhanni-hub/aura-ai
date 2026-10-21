@@ -3,6 +3,7 @@ package com.auraai.app.tools.contacts
 import android.content.ContentProviderOperation
 import android.content.Context
 import android.provider.ContactsContract
+import android.util.Log
 import com.auraai.app.tools.ToolResult
 
 class DirectContactTool(
@@ -14,8 +15,12 @@ class DirectContactTool(
         displayName: String,
         phoneNumber: String
     ): ToolResult {
-        if (displayName.isBlank() || phoneNumber.isBlank()) {
-            return ToolResult.Failure("A contact needs both a name and a phone number.")
+        if (!isValidContactData(displayName, phoneNumber)) {
+            return ToolResult.Failure("I need a valid contact name and phone number.")
+        }
+        if (appContext.checkSelfPermission(android.Manifest.permission.WRITE_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            Log.i(TAG, "CONTACT_INSERT status=permission-required operation=applyBatch")
+            return ToolResult.Failure(contactFailureMessage(ContactFailureKind.PERMISSION))
         }
 
         val operations = arrayListOf(
@@ -46,15 +51,26 @@ class DirectContactTool(
         )
 
         return try {
-            appContext.contentResolver.applyBatch(
+            val results = appContext.contentResolver.applyBatch(
                 ContactsContract.AUTHORITY,
                 operations
             )
+            if (!isContactInsertSuccessful(operations.size, results.size, results.all { it.uri != null })) {
+                Log.w(TAG, "CONTACT_INSERT status=failed operation=applyBatch result=unexpected-provider-result")
+                return ToolResult.Failure(contactFailureMessage(ContactFailureKind.INSERT))
+            }
+            Log.i(TAG, "CONTACT_INSERT status=success operation=applyBatch")
             ToolResult.Success("Contact created for $displayName.")
         } catch (exception: SecurityException) {
-            ToolResult.Failure("Contacts permission was denied. Aura did not create the contact.")
+            Log.w(TAG, "CONTACT_INSERT status=failed operation=applyBatch exception=${exception.javaClass.simpleName}")
+            ToolResult.Failure(contactFailureMessage(ContactFailureKind.PERMISSION))
         } catch (exception: Exception) {
-            ToolResult.Failure("I could not create the contact. Check the contact data and try again.")
+            Log.w(TAG, "CONTACT_INSERT status=failed operation=applyBatch exception=${exception.javaClass.simpleName}")
+            ToolResult.Failure(contactFailureMessage(ContactFailureKind.INSERT))
         }
+    }
+
+    private companion object {
+        const val TAG = "AuraContacts"
     }
 }

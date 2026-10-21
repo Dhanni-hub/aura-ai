@@ -143,10 +143,23 @@ class ToolRegistryTest {
 
     @Test
     fun recoveryMessagesCoverSpeechPermissionsAndAmbiguity() {
-        assertTrue(ErrorRecovery.message(ToolFailureReason.SPEECH_NO_RESULT).contains("did not hear"))
-        assertTrue(ErrorRecovery.message(ToolFailureReason.PERMISSION_DENIED, "Contacts").contains("Contacts"))
+        assertEquals(AuraResponseCopy.NO_SPEECH, ErrorRecovery.message(ToolFailureReason.SPEECH_NO_RESULT))
+        assertEquals(AuraResponseCopy.PERMISSION_REQUIRED, ErrorRecovery.message(ToolFailureReason.PERMISSION_DENIED, "Contacts"))
+        assertEquals(AuraResponseCopy.UNSUPPORTED, ErrorRecovery.message(ToolFailureReason.UNSUPPORTED_COMMAND))
+        assertEquals(AuraResponseCopy.MISSING_INFORMATION, ErrorRecovery.message(ToolFailureReason.MISSING_PARAMETER, "duration"))
+        assertEquals(AuraResponseCopy.EXECUTION_FAILED, ErrorRecovery.message(ToolFailureReason.EXECUTION_FAILED, "details"))
         assertTrue(ErrorRecovery.message(ToolFailureReason.AMBIGUOUS).contains("more than one"))
         assertTrue(ErrorRecovery.message(ToolFailureReason.CANCELLED).contains("cancelled"))
+    }
+
+    @Test
+    fun overlayErrorsUseConciseProfessionalCopy() {
+        assertEquals(AuraResponseCopy.NO_SPEECH, AuraResponseCopy.forError("Speech timeout: no speech detected"))
+        assertEquals(AuraResponseCopy.UNCLEAR_SPEECH, AuraResponseCopy.forError("Couldn't understand the command"))
+        assertEquals(AuraResponseCopy.UNSUPPORTED, AuraResponseCopy.forError("Unsupported command"))
+        assertEquals(AuraResponseCopy.MISSING_INFORMATION, AuraResponseCopy.forError("Missing required argument"))
+        assertEquals(AuraResponseCopy.PERMISSION_REQUIRED, AuraResponseCopy.forError("Microphone permission denied"))
+        assertEquals(AuraResponseCopy.EXECUTION_FAILED, AuraResponseCopy.forError("Unexpected tool failure"))
     }
 
     @Test
