@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -12,10 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.dp
 import com.aura.ui.redesign.model.AuraOverlayActions
 import com.aura.ui.redesign.model.AuraState
 import com.aura.ui.redesign.overlay.AuraEdgeLight
-import com.aura.ui.redesign.overlay.AuraFluidWaveform
+import com.aura.ui.redesign.overlay.AuraOrb
 import com.aura.ui.redesign.overlay.AuraOverlayDock
 import com.aura.ui.redesign.overlay.AuraOverlayTopControls
 import com.aura.ui.redesign.overlay.isAnimated
@@ -25,8 +27,8 @@ import com.aura.ui.redesign.overlay.waveMode
 import com.aura.ui.redesign.theme.Aura
 
 /**
- * NON-INTERACTIVE visual layer of the maximised overlay: atmosphere, edge light and the free-floating
- * waveform. Contains no controls and no text, so the host can put it in a FLAG_NOT_TOUCHABLE window and the
+ * NON-INTERACTIVE visual layer of the maximised overlay: atmosphere, edge light and the compact
+ * Siri-style orb. Contains no controls and no text, so the host can put it in a FLAG_NOT_TOUCHABLE window and the
  * app underneath stays fully usable.
  *
  * Centre stays transparent; the dim/scrim follows the user's "Overlay transparency" setting and is
@@ -62,11 +64,18 @@ fun AuraOverlayVisualLayer(state: AuraState, modifier: Modifier = Modifier) {
             )
         }
         AuraEdgeLight(clock = clock, energy = energy)
-        AuraFluidWaveform(
+        // The assistant's presence: one compact Siri-style orb (no waveform, no ring, no card).
+        AuraOrb(
             mode = state.waveMode(),
             levels = levels,
             clock = clock,
-            modifier = Modifier.align(BiasAlignment(0f, -0.28f)),
+            modifier = Modifier.align(BiasAlignment(0f, -0.28f)).size(200.dp),
+            accent = when (state) {
+                is AuraState.Error -> c.error
+                is AuraState.Offline -> c.textMuted
+                is AuraState.CompanionActive -> if (state.paused) c.warning else null
+                else -> null
+            },
         )
     }
 }

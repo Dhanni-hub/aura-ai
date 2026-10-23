@@ -184,9 +184,9 @@ fun AuraValueRow(
     enabled: Boolean = true,
 ) {
     val c = Aura.colors
-    GlassSurface(
-        modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.55f),
-        shape = RoundedCornerShape(AuraDims.radiusM),
+    AuraRowSurface(
+        modifier.alpha(if (enabled) 1f else 0.55f),
+        dividerInset = 14.dp,
         inner = if (onClick != null && enabled) Modifier.auraClickable(role = Role.Button, onClick = onClick) else Modifier,
     ) {
         Row(
@@ -195,8 +195,8 @@ fun AuraValueRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AuraText(title, style = Aura.type.bodyStrong, modifier = Modifier.weight(1f))
-            AuraText(value, style = Aura.type.caption, color = c.accentText, align = TextAlign.End)
-            if (onClick != null) AuraIcon(AuraGlyph.Chevron, tint = c.textMuted, iconSize = 18.dp)
+            AuraText(value, style = Aura.type.caption, color = c.textSecondary, align = TextAlign.End)
+            if (onClick != null) AuraIcon(AuraGlyph.Chevron, tint = c.textMuted, iconSize = 16.dp)
         }
     }
 }

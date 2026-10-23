@@ -3,6 +3,7 @@ package com.aura.ui.redesign.components // TODO: change to your project's packag
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,13 +26,29 @@ import androidx.compose.ui.unit.dp
 import com.aura.ui.redesign.theme.Aura
 import com.aura.ui.redesign.theme.AuraDims
 
+/** Soft tinted glyph tile. Flat on purpose – gradients and borders are reserved for glass and primary actions. */
 @Composable
-fun AuraIconTile(glyph: AuraGlyph, modifier: Modifier = Modifier, tileSize: Dp = 44.dp) {
+fun AuraIconTile(glyph: AuraGlyph, modifier: Modifier = Modifier, tileSize: Dp = 40.dp) {
     val c = Aura.colors
     Box(
-        modifier.size(tileSize).clip(RoundedCornerShape(14.dp)).background(c.tileBrush),
+        modifier.size(tileSize).clip(RoundedCornerShape(tileSize * 0.28f)).background(c.selectedFill),
         contentAlignment = Alignment.Center,
-    ) { AuraIcon(glyph, tint = c.accentText, iconSize = tileSize * 0.5f) }
+    ) { AuraIcon(glyph, tint = c.accentText, iconSize = tileSize * 0.52f) }
+}
+
+/** A settings row is its own panel normally, and a flat hairline-separated row inside an [AuraGroup]. */
+@Composable
+internal fun AuraRowSurface(
+    modifier: Modifier,
+    dividerInset: Dp,
+    inner: Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (LocalAuraGroup.current) {
+        Box(modifier.fillMaxWidth().auraRowDivider(dividerInset).then(inner), content = content)
+    } else {
+        GlassSurface(modifier.fillMaxWidth(), shape = RoundedCornerShape(AuraDims.radiusM), inner = inner, content = content)
+    }
 }
 
 /** Navigation row: icon · title · description · optional state · chevron. */
@@ -46,25 +63,21 @@ fun AuraSettingsRow(
     status: StatusKind? = null,
 ) {
     val c = Aura.colors
-    GlassSurface(
-        modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(AuraDims.radiusM),
-        inner = Modifier.auraClickable(role = Role.Button, onClick = onClick),
-    ) {
+    AuraRowSurface(modifier, dividerInset = 66.dp, inner = Modifier.auraClickable(role = Role.Button, onClick = onClick)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            AuraIconTile(icon)
+            AuraIconTile(icon, tileSize = 36.dp)
             Column(Modifier.weight(1f)) {
                 AuraText(title, style = Aura.type.bodyStrong)
                 if (description != null) AuraText(description, style = Aura.type.caption, color = c.textSecondary)
             }
             if (value != null) {
-                AuraText(value, style = Aura.type.caption, color = status?.color() ?: c.accentText, align = TextAlign.End)
+                AuraText(value, style = Aura.type.caption, color = status?.color() ?: c.textSecondary, align = TextAlign.End)
             }
-            AuraIcon(AuraGlyph.Chevron, tint = c.textMuted, iconSize = 18.dp)
+            AuraIcon(AuraGlyph.Chevron, tint = c.textMuted, iconSize = 16.dp)
         }
     }
 }
@@ -81,17 +94,17 @@ fun AuraToggleRow(
     enabled: Boolean = true,
 ) {
     val c = Aura.colors
-    GlassSurface(
-        modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(AuraDims.radiusM),
+    AuraRowSurface(
+        modifier,
+        dividerInset = if (icon != null) 66.dp else 14.dp,
         inner = Modifier.auraToggleable(checked, enabled, Role.Switch, onCheckedChange),
     ) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 14.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (icon != null) AuraIconTile(icon, tileSize = 40.dp)
+            if (icon != null) AuraIconTile(icon, tileSize = 36.dp)
             Column(Modifier.weight(1f).alpha(if (enabled) 1f else 0.6f)) {
                 AuraText(title, style = Aura.type.bodyStrong)
                 if (description != null) AuraText(description, style = Aura.type.caption, color = c.textSecondary)

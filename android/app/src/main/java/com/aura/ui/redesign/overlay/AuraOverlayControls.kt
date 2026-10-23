@@ -1,5 +1,8 @@
 package com.aura.ui.redesign.overlay
 
+import com.aura.ui.redesign.components.AuraGlass
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -143,7 +146,14 @@ fun AuraCompactIconButton(
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(visibleSize).clip(CircleShape).background(c.glassStrong.copy(alpha = 0.55f)), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier
+                .size(visibleSize)
+                .clip(CircleShape)
+                .background(Brush.verticalGradient(listOf(c.glass, c.glassStrong)))
+                .border(1.dp, c.glassBorder, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
             if (glyph != null) AuraIcon(glyph, tint = tint, iconSize = 17.dp, strokeWidth = 1.8f)
             custom?.invoke()
         }
@@ -172,8 +182,10 @@ private fun CompactTextButton(label: String, onClick: () -> Unit, primary: Boole
             .heightIn(min = 48.dp)
             .clip(shape)
             .then(
-                if (primary) Modifier.background(c.accentBrush)
-                else Modifier.background(c.glassStrong.copy(alpha = 0.55f)).border(1.dp, c.glassBorder, shape)
+                if (primary) Modifier.background(Brush.horizontalGradient(listOf(c.cyan, c.blue))).drawBehind {
+                    drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent), endY = size.height * 0.55f))
+                }
+                else Modifier.background(Brush.verticalGradient(listOf(c.glass, c.glassStrong))).border(1.dp, c.glassBorder, shape)
             )
             .auraClickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 18.dp),
@@ -268,19 +280,23 @@ private fun AttachmentPreview(attachment: AuraAttachmentPreview, actions: AuraOv
 private fun StatusRow(state: AuraState, actions: AuraOverlayActions) {
     val c = Aura.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 36.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(
-            Modifier.weight(1f).padding(start = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(state.dotColor()))
-            AuraText(
-                state.statusLabel(),
-                style = Aura.type.caption.halo(),
-                color = c.textPrimary,
-                maxLines = 1,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            AuraGlass(shape = RoundedCornerShape(18.dp), floating = true) {
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.size(8.dp).clip(CircleShape).background(state.dotColor()))
+                    AuraText(
+                        state.statusLabel(),
+                        style = Aura.type.caption,
+                        color = c.textPrimary,
+                        maxLines = 1,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                }
+            }
         }
         when (state) {
             is AuraState.CompanionActive -> {
@@ -304,21 +320,30 @@ private fun MessageBlock(state: AuraState, actions: AuraOverlayActions) {
     if (text == null && !listeningHint && state !is AuraState.Confirming) return
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (text != null) {
-            Box(Modifier.heightIn(max = 132.dp).verticalScroll(rememberScrollState())) {
+            AuraGlass(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), floating = true) {
+              Box(
+                  Modifier.fillMaxWidth()
+                      .heightIn(max = (132f * Aura.appearance.textScale).coerceIn(132f, 220f).dp)
+                      .verticalScroll(rememberScrollState())
+                      .padding(horizontal = 16.dp, vertical = 12.dp),
+              ) {
                 AuraText(
                     text,
-                    style = Aura.type.body.halo(),
+                    style = Aura.type.body,
                     color = when (state) {
                         is AuraState.Error -> c.error
                         is AuraState.Success -> c.success
                         else -> c.textPrimary
                     },
-                    align = TextAlign.Center,
+                    align = TextAlign.Start,
                 )
+              }
             }
         } else if (listeningHint) {
             // A hint, not a transcript – dimmer so it can't be mistaken for recognised speech.
-            AuraText("How can I help you today?", style = Aura.type.body.halo(), color = c.textSecondary, align = TextAlign.Center)
+            AuraGlass(shape = RoundedCornerShape(18.dp), floating = true) {
+                AuraText("How can I help you today?", style = Aura.type.body, color = c.textSecondary, align = TextAlign.Center, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
         }
         when (state) {
             is AuraState.Confirming -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -371,104 +396,139 @@ fun AuraOverlayInputBar(
         }
     }
 
-    Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (composerExpanded) {
-                AuraCompactIconButton(
-                    "Collapse message composer",
-                    { composerExpanded = false },
-                    tint = c.accentText,
-                    glyph = AuraGlyph.Minimize,
-                )
-            } else {
-                AuraCompactIconButton(
-                    "Open message composer",
-                    { composerExpanded = true },
-                    tint = c.accentText,
-                    glyph = AuraGlyph.Keyboard,
-                )
-            }
-            AuraCompactIconButton(
-                if (micOn) "Stop listening" else "Speak",
-                actions.onMicClick,
-                tint = if (micOn) c.cyan else c.textSecondary,
-                glyph = AuraGlyph.Mic,
-            )
-        }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         AnimatedVisibility(
-            visible = composerExpanded,
+            visible = composerExpanded && attachment != null,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically(),
         ) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                attachment?.let { AttachmentPreview(it, actions) }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clip(shape)
-                        .background(c.glass)
-                        .border(1.dp, c.glassBorder, shape)
-                        .padding(horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                AuraCompactIconButton(
-                    "Attach a file",
-                    actions.onAttach,
-                    tint = c.accentText,
-                    visibleSize = 30.dp,
-                    touchSize = 48.dp,
-                    glyph = AuraGlyph.Clip,
-                )
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp)
-                        // Observe without consuming the press so the host can make this window focusable.
-                        .pointerInput(Unit) {
-                            awaitPointerEventScope {
-                                while (true) {
-                                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                                    if (event.changes.any { it.pressed && !it.previousPressed }) inputActive(true)
-                                }
-                            }
-                        },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    if (text.isEmpty()) AuraText("Type a message…", style = Aura.type.body, color = c.textSecondary)
-                    BasicTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        textStyle = Aura.type.body.copy(color = c.textPrimary),
-                        cursorBrush = SolidColor(c.cyan),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { send() }),
-                        maxLines = 3,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester)
-                            .semantics { contentDescription = "Message" },
+            attachment?.let { AttachmentPreview(it, actions) }
+        }
+        AuraGlass(Modifier.fillMaxWidth(), shape = RoundedCornerShape(30.dp), floating = true) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (composerExpanded) {
+                    AuraCompactIconButton(
+                        "Attach a file",
+                        actions.onAttach,
+                        tint = c.accentText,
+                        visibleSize = 32.dp,
+                        touchSize = 48.dp,
+                        glyph = AuraGlyph.Clip,
                     )
-                }
-                Box(
-                    Modifier
-                        .size(48.dp)
-                        .auraClickable(enabled = canSend, role = Role.Button, onClick = { send() })
-                        .semantics { contentDescription = "Send message" },
-                    contentAlignment = Alignment.Center,
-                ) {
                     Box(
                         Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(if (canSend) c.accentBrush else SolidColor(c.inputFill)),
-                        contentAlignment = Alignment.Center,
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            // Observe without consuming the press so the host can make this window focusable.
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                                        if (event.changes.any { it.pressed && !it.previousPressed }) inputActive(true)
+                                    }
+                                }
+                            },
+                        contentAlignment = Alignment.CenterStart,
                     ) {
-                        AuraIcon(AuraGlyph.Send, tint = if (canSend) c.onAccent else c.textMuted, iconSize = 17.dp)
+                        if (text.isEmpty()) AuraText("Type a message…", style = Aura.type.body, color = c.textSecondary)
+                        BasicTextField(
+                            value = text,
+                            onValueChange = { text = it },
+                            textStyle = Aura.type.body.copy(color = c.textPrimary),
+                            cursorBrush = SolidColor(c.cyan),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { send() }),
+                            maxLines = 3,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester)
+                                .semantics { contentDescription = "Message" },
+                        )
                     }
+                    AuraCompactIconButton(
+                        "Collapse message composer",
+                        { composerExpanded = false },
+                        tint = c.textSecondary,
+                        visibleSize = 32.dp,
+                        touchSize = 48.dp,
+                        glyph = AuraGlyph.Minimize,
+                    )
+                } else {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .auraClickable(role = Role.Button) { composerExpanded = true }
+                            .semantics { contentDescription = "Open message composer" }
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        AuraIcon(AuraGlyph.Keyboard, tint = c.accentText, iconSize = 20.dp)
+                        AuraText("Message Aura", style = Aura.type.body, color = c.textSecondary, maxLines = 1)
+                    }
+                }
+                // Tap to Talk stays one tap away in every composer state; with a typed message it becomes Send.
+                if (composerExpanded && canSend) {
+                    AuraRoundAction("Send message", AuraGlyph.Send) { send() }
+                } else if (composerExpanded) {
+                    AuraRoundAction(if (micOn) "Stop listening" else "Tap to talk", if (micOn) AuraGlyph.Stop else AuraGlyph.Mic, actions.onMicClick)
+                } else {
+                    AuraTalkPill(listening = micOn, onClick = actions.onMicClick)
                 }
             }
         }
-        }
+    }
+}
+
+/** Labelled primary action for the collapsed composer: the obvious, always-visible way to start talking. */
+@Composable
+private fun AuraTalkPill(listening: Boolean, onClick: () -> Unit) {
+    val c = Aura.colors
+    val shape = RoundedCornerShape(24.dp)
+    Row(
+        Modifier
+            .heightIn(min = 48.dp)
+            .clip(shape)
+            .background(Brush.horizontalGradient(listOf(c.cyan, c.blue)))
+            .drawBehind {
+                drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent), endY = size.height * 0.55f))
+            }
+            .auraClickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = if (listening) "Stop listening" else "Tap to talk" }
+            .padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AuraIcon(if (listening) AuraGlyph.Stop else AuraGlyph.Mic, tint = c.onAccent, iconSize = 20.dp, strokeWidth = 2f)
+        AuraText(if (listening) "Stop" else "Talk", style = Aura.type.button, color = c.onAccent)
+    }
+}
+
+/** Compact circular primary action (Send / Mic) for the expanded composer. 48dp target, 40dp visible. */
+@Composable
+private fun AuraRoundAction(description: String, glyph: AuraGlyph, onClick: () -> Unit) {
+    val c = Aura.colors
+    Box(
+        Modifier
+            .size(48.dp)
+            .auraClickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Brush.horizontalGradient(listOf(c.cyan, c.blue)))
+                .drawBehind {
+                    drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent), endY = size.height * 0.55f))
+                },
+            contentAlignment = Alignment.Center,
+        ) { AuraIcon(glyph, tint = c.onAccent, iconSize = 19.dp, strokeWidth = 2f) }
     }
 }

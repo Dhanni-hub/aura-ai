@@ -77,6 +77,15 @@ data class AuraColors(
     val scrim: Color,
     /** Multiplier for edge/ambient glow (light theme is calmer). */
     val glowStrength: Float,
+    // ── Aura Glass material (true glass is used ONLY for navigation, composer and floating controls) ──
+    /** Top / bottom fill of a glass control. Tuned to stay legible over ANY app content (no backdrop blur on API 23). */
+    val glassTop: Color = Color.Transparent,
+    val glassBottom: Color = Color.Transparent,
+    /** Specular rim: bright at the top-left edge, fading around the control. */
+    val glassRim: Color = Color.Transparent,
+    /** Soft ambient colour pools in the page background (very low alpha). */
+    val auroraA: Color = Color.Transparent,
+    val auroraB: Color = Color.Transparent,
 ) {
     val accentBrush: Brush get() = Brush.horizontalGradient(listOf(cyan, blue))
     val spectrumBrush: Brush get() = Brush.horizontalGradient(listOf(cyan, blue, violet, magenta))
@@ -89,34 +98,41 @@ data class AuraColors(
         )
 }
 
+/** Aura Glass · Midnight. Deep ink with icy cyan and soft violet. Contrast (WCAG): text 15:1, secondary 9.6:1, muted 6.1:1 on panels. */
 val DarkAuraColors = AuraColors(
     isDark = true,
-    bgTop = Color(0xFF05091A), bgBottom = Color(0xFF05091A),
-    surface = Color(0xFF0B1530), surfaceHigh = Color(0xFF102344),
-    glass = Color(0xA3102344), glassStrong = Color(0xEB0B1530),
-    glassBorder = Color(0x4700D9FF), border = Color(0xFF1E3A6B),
-    divider = Color(0x14FFFFFF), shadow = Color(0x00000000),
-    textPrimary = Color(0xFFF5F8FF), textSecondary = Color(0xFFB7C5DE), textMuted = Color(0xFF8FA1C2),
-    accentText = Color(0xFF00D9FF), onAccent = Color(0xFF04122B),
-    cyan = Color(0xFF00D9FF), blue = Color(0xFF168CFF), violet = Color(0xFF8557FF), magenta = Color(0xFFD94FFF),
-    inputFill = Color(0xB3081230), selectedFill = Color(0x2900D9FF), controlOff = Color(0xFF2A3A5E),
-    success = Color(0xFF2EE6A6), warning = Color(0xFFFFC857), error = Color(0xFFFF6B8A), info = Color(0xFF4CC9FF),
-    scrim = Color(0xFF05091A), glowStrength = 1f,
+    bgTop = Color(0xFF0A1020), bgBottom = Color(0xFF0C1427),
+    surface = Color(0xFF131C31), surfaceHigh = Color(0xFF1A2540),
+    // `glass` / `glassStrong` are the legible-over-anything translucent fills used by the floating overlay controls.
+    glass = Color(0xCC0D1527), glassStrong = Color(0xE60D1527),
+    glassBorder = Color(0x2EFFFFFF), border = Color(0x1FFFFFFF),
+    divider = Color(0x14FFFFFF), shadow = Color(0x66000000),
+    textPrimary = Color(0xFFF3F6FC), textSecondary = Color(0xFFB8C3DA), textMuted = Color(0xFF8F9CB8),
+    accentText = Color(0xFF7ADFFF), onAccent = Color(0xFF05142B),
+    cyan = Color(0xFF6FDCFF), blue = Color(0xFF6AA2FF), violet = Color(0xFFA596FF), magenta = Color(0xFFD18BFF),
+    inputFill = Color(0xFF0F1729), selectedFill = Color(0x246FDCFF), controlOff = Color(0xFF3A4666),
+    success = Color(0xFF3DDC97), warning = Color(0xFFFFC857), error = Color(0xFFFF7A90), info = Color(0xFF7ADFFF),
+    scrim = Color(0xFF0A1020), glowStrength = 1f,
+    glassTop = Color(0x29FFFFFF), glassBottom = Color(0x12FFFFFF), glassRim = Color(0x59FFFFFF),
+    auroraA = Color(0x2E6FDCFF), auroraB = Color(0x26A596FF),
 )
 
+/** Aura Glass · Pearl. Frosted white on a cool pearl ground with deep-ink text. Contrast: text 18:1, secondary 8.7:1, muted 6:1 on panels. */
 val LightAuraColors = AuraColors(
     isDark = false,
-    bgTop = Color(0xFFF5F8FF), bgBottom = Color(0xFFF5F8FF),
-    surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFEAF1FC),
-    glass = Color(0xB8FFFFFF), glassStrong = Color(0xF2FFFFFF),
-    glassBorder = Color(0x338557FF), border = Color(0xFFD3DEF0),
-    divider = Color(0x14101A32), shadow = Color(0x40233A6B),
-    textPrimary = Color(0xFF101A32), textSecondary = Color(0xFF46546D), textMuted = Color(0xFF5B6B86),
-    accentText = Color(0xFF0A6FD6), onAccent = Color(0xFF04122B),
-    cyan = Color(0xFF00D9FF), blue = Color(0xFF168CFF), violet = Color(0xFF8557FF), magenta = Color(0xFFD94FFF),
-    inputFill = Color(0xFFEAF1FC), selectedFill = Color(0x1F168CFF), controlOff = Color(0xFFB9C6DC),
-    success = Color(0xFF087A55), warning = Color(0xFF9A5B00), error = Color(0xFFC62747), info = Color(0xFF0A6FD6),
-    scrim = Color(0xFFF5F8FF), glowStrength = 0.75f,
+    bgTop = Color(0xFFF4F7FC), bgBottom = Color(0xFFE9EDF6),
+    surface = Color(0xFFFFFFFF), surfaceHigh = Color(0xFFF3F5FA),
+    glass = Color(0xCCFFFFFF), glassStrong = Color(0xEBFFFFFF),
+    glassBorder = Color(0xE6FFFFFF), border = Color(0x140C1426),
+    divider = Color(0x140C1426), shadow = Color(0x2E1B2A4A),
+    textPrimary = Color(0xFF0C1426), textSecondary = Color(0xFF3E4B66), textMuted = Color(0xFF566380),
+    accentText = Color(0xFF0A6AA8), onAccent = Color(0xFF04152B),
+    cyan = Color(0xFF33C9F5), blue = Color(0xFF4F8DFF), violet = Color(0xFFA08CFF), magenta = Color(0xFFC77CFF),
+    inputFill = Color(0xFFEEF1F8), selectedFill = Color(0x2433C9F5), controlOff = Color(0xFFC5CEDF),
+    success = Color(0xFF08704C), warning = Color(0xFF8F5600), error = Color(0xFFB8223F), info = Color(0xFF0A6AA8),
+    scrim = Color(0xFFF4F7FC), glowStrength = 0.75f,
+    glassTop = Color(0xD1FFFFFF), glassBottom = Color(0x94FFFFFF), glassRim = Color(0xF2FFFFFF),
+    auroraA = Color(0x3333C9F5), auroraB = Color(0x2CA08CFF),
 )
 
 /** High-contrast variant: promotes secondary/muted text and strengthens borders. */
@@ -124,6 +140,7 @@ fun AuraColors.forHighContrast(): AuraColors = copy(
     textSecondary = textPrimary,
     textMuted = textSecondary,
     glassBorder = textSecondary,
+    glassRim = textSecondary,
     border = textSecondary,
     divider = textMuted.copy(alpha = 0.5f),
 )
@@ -150,8 +167,9 @@ class AuraTypography(private val scale: Float, private val family: FontFamily = 
 
     val wordmark = TextStyle(fontFamily = family, fontSize = (34 * scale).sp, fontWeight = FontWeight.Light, letterSpacing = 0.32.em)
     val wordmarkSmall = TextStyle(fontFamily = family, fontSize = (20 * scale).sp, fontWeight = FontWeight.Light, letterSpacing = 0.28.em)
-    val display = st(26f, FontWeight.SemiBold, lh = 32f)
-    val title = st(21f, FontWeight.SemiBold, lh = 28f)
+    val largeTitle = st(30f, FontWeight.SemiBold, lh = 36f, ls = -0.6f)
+    val display = st(26f, FontWeight.SemiBold, lh = 32f, ls = -0.4f)
+    val title = st(21f, FontWeight.SemiBold, lh = 28f, ls = -0.2f)
     val heading = st(17f, FontWeight.SemiBold)
     val body = st(15f, FontWeight.Normal, lh = 22f)
     val bodyStrong = st(15f, FontWeight.Medium, lh = 21f)
@@ -168,8 +186,9 @@ object AuraDims {
     val m = 12.dp
     val l = 16.dp
     val xl = 24.dp
-    val radiusM = 14.dp
-    val radiusL = 20.dp
+    val radiusM = 16.dp
+    val radiusL = 22.dp
+    val radiusXL = 28.dp
     val touchTarget = 48.dp
 }
 

@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,7 +61,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -144,25 +149,38 @@ fun Modifier.auraToggleable(value: Boolean, enabled: Boolean = true, role: Role 
 
 // ───────────────────────── Background / glass / edge glow ─────────────────────────
 
+/** true inside an [AuraGroup]: rows then draw flat with hairline separators instead of being separate cards. */
+val LocalAuraGroup = staticCompositionLocalOf { false }
+
+/** Hairline separator drawn at the TOP of a grouped row; [inset] aligns it with the row text. */
+fun Modifier.auraRowDivider(inset: Dp): Modifier = composed {
+    val line = Aura.colors.divider
+    drawBehind { drawLine(line, Offset(inset.toPx(), 0f), Offset(size.width, 0f), 1.dp.toPx()) }
+}
+
+/**
+ * Aura Glass page ground: a calm vertical gradient with two very soft, STATIC colour pools (icy cyan top-left,
+ * soft violet bottom-right). No animation, no blur, two gradient fills in total – cheap on an OPPO A57.
+ */
 @Composable
 fun AuraBackground(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
     val c = Aura.colors
-    val a = (if (c.isDark) 0.30f else 0.14f)
     Box(
         modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(c.bgTop, c.bgBottom)))
             .drawBehind {
-                drawRect(Brush.radialGradient(listOf(c.violet.copy(alpha = a), Color.Transparent), center = Offset(size.width * 0.5f, 0f), radius = size.width * 0.95f))
-                drawRect(Brush.radialGradient(listOf(c.cyan.copy(alpha = a * 0.7f), Color.Transparent), center = Offset(size.width * 0.5f, size.height), radius = size.width * 0.95f))
+                drawRect(Brush.radialGradient(listOf(c.auroraA, Color.Transparent), center = Offset(size.width * 0.05f, size.height * 0.02f), radius = size.width * 0.95f))
+                drawRect(Brush.radialGradient(listOf(c.auroraB, Color.Transparent), center = Offset(size.width * 0.98f, size.height * 0.98f), radius = size.width))
             },
         content = content,
     )
 }
 
 /**
- * Translucent glass panel. [inner] is applied INSIDE the clip, so press feedback respects the rounded shape.
- * Opaque enough (see colour tokens) that text on it stays readable over any background.
+ * Readable CONTENT surface – settings rows, lists, forms, messages, dialogs. Solid, hairline-bordered, lightly lifted in
+ * Pearl. It keeps its historical name so every existing call site stops being "glass" without edits; true glass is [AuraGlass].
+ * [inner] is applied INSIDE the clip so press feedback respects the rounded shape.
  */
 @Composable
 fun GlassSurface(
@@ -174,71 +192,96 @@ fun GlassSurface(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val c = Aura.colors
-    val borderBrush: Brush = if (selected) Brush.linearGradient(listOf(c.cyan, c.blue, c.violet)) else SolidColor(c.glassBorder)
-    val elevated = if (c.isDark) Modifier else Modifier.shadow(5.dp, shape, ambientColor = c.shadow, spotColor = c.shadow)
+    val rim: Brush = if (selected) Brush.linearGradient(listOf(c.cyan, c.violet)) else SolidColor(c.border)
+    val lift = if (c.isDark) Modifier else Modifier.shadow(2.dp, shape, ambientColor = c.shadow, spotColor = c.shadow)
     Box(
         modifier
-            .then(elevated)
+            .then(lift)
             .clip(shape)
-            .background(if (strong) c.glassStrong else c.glass)
+            .background(if (strong) c.surfaceHigh else c.surface)
             .then(if (selected) Modifier.background(c.selectedFill) else Modifier)
-            .border(if (selected) 1.5.dp else 1.dp, borderBrush, shape)
+            .border(if (selected) 1.5.dp else 1.dp, rim, shape)
             .then(inner),
         content = content,
     )
 }
 
-/** Edge light for the summoned overlay. Strength comes from the user's Edge glow setting. */
+/**
+ * TRUE glass – used only for navigation, the composer and floating assistant controls.
+ * API 23 recipe (no RenderEffect / backdrop blur): translucent vertical gradient + soft top sheen + specular rim
+ * + soft shadow. [floating] = it sits over ANOTHER app's content, so it uses the higher-alpha tint that stays legible
+ * on any backdrop. Falls back to a solid surface when the user picked High contrast or "more opaque" transparency.
+ */
+@Composable
+fun AuraGlass(
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(AuraDims.radiusXL),
+    floating: Boolean = false,
+    inner: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val c = Aura.colors
+    val ap = Aura.appearance
+    val solid = ap.highContrast || ap.overlayTransparency < 0.05f
+    val fill: Brush = when {
+        solid -> SolidColor(c.surface)
+        floating -> Brush.verticalGradient(listOf(c.glass, c.glassStrong))
+        else -> Brush.verticalGradient(listOf(c.glassTop, c.glassBottom))
+    }
+    val rimA = c.glassRim.alpha
+    val rim = Brush.linearGradient(listOf(c.glassRim, c.glassRim.copy(alpha = rimA * 0.16f), c.glassRim.copy(alpha = rimA * 0.5f)))
+    val sheen = if (c.isDark) 0.10f else 0.55f
+    Box(
+        modifier
+            .shadow(if (floating) 8.dp else 6.dp, shape, ambientColor = c.shadow, spotColor = c.shadow)
+            .clip(shape)
+            .background(fill)
+            .drawBehind {
+                drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = sheen), Color.Transparent), endY = size.height * 0.5f))
+            }
+            .border(1.dp, if (solid) SolidColor(c.border) else rim, shape)
+            .then(inner),
+        content = content,
+    )
+}
+
+/**
+ * One rounded surface holding several rows separated by hairlines (iOS-style inset group, Android spacing).
+ * Rows detect [LocalAuraGroup] and draw flat. Use one group per settings section.
+ */
+@Composable
+fun AuraGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    GlassSurface(modifier.fillMaxWidth(), shape = RoundedCornerShape(AuraDims.radiusL)) {
+        CompositionLocalProvider(LocalAuraGroup provides true) {
+            Column(
+                Modifier.fillMaxWidth().layout { measurable, constraints ->
+                    // pull the content up 1dp so the first row's top hairline is clipped away
+                    val hide = 1.dp.roundToPx()
+                    val p = measurable.measure(constraints)
+                    layout(p.width, (p.height - hide).coerceAtLeast(0)) { p.place(0, -hide) }
+                },
+                content = content,
+            )
+        }
+    }
+}
+
+/** Soft, STATIC edge tint (used by the Appearance preview). No rotation, no outline, no animation loop. */
 @Composable
 fun AuraGlowEdge(modifier: Modifier = Modifier, active: Boolean = true, state: AuraState? = null) {
     val c = Aura.colors
     val intensity = Aura.appearance.edgeGlow.coerceIn(0f, 1f)
-    val phase = rememberAuraPhase(3600, running = active)
-    val listening = state is AuraState.Listening ||
-        (state is AuraState.CompanionActive && !state.paused)
-    val audioLevel = when (state) {
-        is AuraState.Listening -> state.levels?.maxOrNull() ?: 0f
-        is AuraState.CompanionActive -> if (state.paused) 0f else state.levels?.maxOrNull() ?: 0f
-        else -> 0f
-    }
-    val error = state is AuraState.Error
-    val speaking = state is AuraState.Speaking
-    val thinking = state is AuraState.Thinking || state is AuraState.ReadingScreen ||
-        state is AuraState.ProcessingFile || state is AuraState.Executing
-    val accent = when {
-        error -> c.error
-        speaking -> c.violet
-        thinking -> c.blue
-    state is AuraState.Offline -> c.textMuted
-    else -> c.cyan
-    }
+    val accent = if (state is AuraState.Error) c.error else c.cyan
+    val gain = if (active) 1f else 0.8f
     Canvas(modifier.fillMaxSize()) {
-        val breathe = if (active) 0.82f + 0.18f * sin(phase.value * 2f * PI.toFloat()) else 0.82f
-        val stateGain = when {
-            error -> 0.45f
-            listening -> 1.35f
-            speaking -> 1.2f
-            state is AuraState.Offline -> 0.55f
-            state is AuraState.CompanionActive -> 0.9f
-            thinking -> 0.9f
-            else -> 0.8f
-        }
-        val a = (intensity * c.glowStrength * stateGain * (breathe + audioLevel * 0.35f)).coerceIn(0f, 1f)
+        val a = (0.15f + 0.55f * intensity) * c.glowStrength * gain
         val w = size.width
         val h = size.height
-        val edge = minOf(w, h) * 0.22f
-        drawRect(Brush.verticalGradient(listOf(c.violet.copy(alpha = a * 0.55f), Color.Transparent), startY = 0f, endY = edge), size = Size(w, edge))
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, accent.copy(alpha = a * 0.80f)), startY = h - edge, endY = h), topLeft = Offset(0f, h - edge), size = Size(w, edge))
-        drawRect(Brush.horizontalGradient(listOf(accent.copy(alpha = a * 0.60f), Color.Transparent), startX = 0f, endX = edge), size = Size(edge, h))
-        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, c.violet.copy(alpha = a * 0.60f)), startX = w - edge, endX = w), topLeft = Offset(w - edge, 0f), size = Size(edge, h))
-        rotate(phase.value * 360f, center) {
-            drawRoundRect(
-                brush = Brush.sweepGradient(listOf(accent, c.blue, c.violet, c.cyan, accent), center),
-                cornerRadius = CornerRadius(28.dp.toPx()),
-                alpha = ((0.25f + 0.75f * intensity) * breathe * c.glowStrength * stateGain).coerceIn(0f, 1f),
-                style = Stroke(width = 2.dp.toPx()),
-            )
-        }
+        val edge = minOf(w, h) * 0.20f
+        drawRect(Brush.verticalGradient(listOf(c.violet.copy(alpha = a * 0.7f), Color.Transparent), startY = 0f, endY = edge), size = Size(w, edge))
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, accent.copy(alpha = a)), startY = h - edge, endY = h), topLeft = Offset(0f, h - edge), size = Size(w, edge))
+        drawRect(Brush.horizontalGradient(listOf(accent.copy(alpha = a * 0.7f), Color.Transparent), startX = 0f, endX = edge), size = Size(edge, h))
+        drawRect(Brush.horizontalGradient(listOf(Color.Transparent, c.violet.copy(alpha = a * 0.7f)), startX = w - edge, endX = w), topLeft = Offset(w - edge, 0f), size = Size(edge, h))
     }
 }
 
@@ -259,8 +302,13 @@ fun AuraButton(
     val look: Modifier
     val textColor: Color
     when (style) {
-        AuraButtonStyle.Primary -> { look = Modifier.background(c.accentBrush); textColor = c.onAccent }
-        AuraButtonStyle.Secondary -> { look = Modifier.background(c.glass).border(1.dp, c.glassBorder, shape); textColor = c.accentText }
+        AuraButtonStyle.Primary -> {
+            look = Modifier.background(Brush.horizontalGradient(listOf(c.cyan, c.blue))).drawBehind {
+                drawRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.30f), Color.Transparent), endY = size.height * 0.55f))
+            }
+            textColor = c.onAccent
+        }
+        AuraButtonStyle.Secondary -> { look = Modifier.background(c.surface).border(1.dp, c.border, shape); textColor = c.accentText }
         AuraButtonStyle.Danger -> { look = Modifier.background(c.error.copy(alpha = 0.16f)).border(1.dp, c.error, shape); textColor = c.error }
     }
     Box(
@@ -309,21 +357,21 @@ fun AuraSwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier
     val c = Aura.colors
     val reduced = Aura.appearance.reducedMotion
     val x by animateDpAsState(if (checked) 22.dp else 2.dp, if (reduced) snap<Dp>() else tween<Dp>(160))
-    val track: Brush = if (checked) c.accentBrush else SolidColor(c.controlOff)
+    val track: Brush = if (checked) Brush.horizontalGradient(listOf(c.cyan, c.blue)) else SolidColor(c.controlOff)
     Box(
         modifier
             .alpha(if (enabled) 1f else 0.45f)
-            .size(50.dp, 30.dp)
+            .size(52.dp, 32.dp)
             .clip(CircleShape)
             .background(track)
             .then(if (onCheckedChange != null) Modifier.auraToggleable(checked, enabled, Role.Switch, onCheckedChange) else Modifier),
     ) {
         Box(
             Modifier
-                .offset(x = x, y = 3.dp)
-                .size(24.dp)
-                .clip(CircleShape)
-                .background(if (checked || !c.isDark) Color.White else c.textSecondary)
+                .offset(x = x, y = 2.dp)
+                .size(28.dp)
+                .shadow(2.dp, CircleShape)
+                .background(Color.White, CircleShape)
         )
     }
 }
@@ -370,10 +418,10 @@ fun StatusPill(text: String, kind: StatusKind, modifier: Modifier = Modifier) {
 @Composable
 fun AuraSectionLabel(text: String, modifier: Modifier = Modifier) {
     AuraText(
-        text,
-        modifier = modifier.padding(start = 4.dp, top = 8.dp).semantics { heading() },
-        style = Aura.type.label,
-        color = Aura.colors.textSecondary,
+        text.uppercase(),
+        modifier = modifier.padding(start = 6.dp, top = 12.dp, bottom = 2.dp).semantics { heading() },
+        style = Aura.type.caption.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.7.sp),
+        color = Aura.colors.textMuted,
     )
 }
 

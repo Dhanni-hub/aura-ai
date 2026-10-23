@@ -3,6 +3,7 @@ package com.aura.ui.redesign.screens // TODO: change to your project's package
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -303,17 +305,35 @@ private fun AppearancePreview(appearance: AuraAppearance) {
     val c = Aura.colors
     val scrimAlpha = 0.80f - 0.52f * appearance.overlayTransparency.coerceIn(0f, 1f)
     val shape = RoundedCornerShape(AuraDims.radiusL)
-    Box(Modifier.fillMaxWidth().height(190.dp).clip(shape).background(c.surfaceHigh)) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { // stand-in for the app underneath
-            repeat(3) { Box(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(8.dp)).background(c.surface)) }
-        }
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.scrim.copy(alpha = scrimAlpha * 0.85f), c.scrim.copy(alpha = scrimAlpha * 0.45f), c.scrim.copy(alpha = scrimAlpha)))))
-        AuraGlowEdge(active = false)
-        Column(Modifier.align(Alignment.BottomCenter).padding(14.dp)) {
-            GlassSurface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(AuraDims.radiusM), strong = true) {
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    AuraText("How can I help you today?", style = Aura.type.body)
-                    AuraWaveform(style = WaveStyle.Flat)
+    val previewHeight = (190f + (appearance.textScale - 1f).coerceAtLeast(0f) * 120f).dp
+    BoxWithConstraints {
+        val previewCardWidth = (maxWidth - 24.dp).coerceAtLeast(0.dp).coerceAtMost(420.dp)
+        Box(Modifier.fillMaxWidth().heightIn(min = previewHeight).clip(shape).background(c.surfaceHigh)) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { // stand-in for the app underneath
+                repeat(3) { Box(Modifier.fillMaxWidth().height(24.dp).clip(RoundedCornerShape(8.dp)).background(c.surface)) }
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c.scrim.copy(alpha = scrimAlpha * 0.85f), c.scrim.copy(alpha = scrimAlpha * 0.45f), c.scrim.copy(alpha = scrimAlpha)))))
+            AuraGlowEdge(active = false)
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                GlassSurface(
+                    Modifier.widthIn(max = previewCardWidth).fillMaxWidth(),
+                    shape = RoundedCornerShape(AuraDims.radiusM),
+                    strong = true,
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        AuraText(
+                            "How can I help you today?",
+                            style = Aura.type.body,
+                            align = TextAlign.Start,
+                        )
+                        AuraWaveform(style = WaveStyle.Flat)
+                    }
                 }
             }
         }
